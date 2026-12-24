@@ -18,10 +18,11 @@ import {
   MINUTES_PER_DAY,
   formatDateHeading,
   formatDuration,
-  formatTime12h,
+  formatTimeByMode,
   getLocalDateParts,
   getGreetingPeriod,
 } from '../utils/timeUtils';
+import { useTimeFormat } from '../hooks/useTimeFormat';
 import type { ActivityRecord, AppRoute } from '../types';
 import { MobileShell } from '../layouts/MobileShell';
 import { UserBottomNav } from '../layouts/UserBottomNav';
@@ -93,6 +94,7 @@ export function UserDashboardPage({
 }: UserDashboardPageProps) {
   const { profile, greetingBoundaries } = useAuth();
   const { showToast } = useToast();
+  const { timeFormat } = useTimeFormat();
   const {
     activities,
     allCategories,
@@ -571,8 +573,8 @@ export function UserDashboardPage({
                           {item.title}
                         </p>
                         <p className="text-[12px] text-[var(--text-muted)] tabular-nums truncate mt-0.5">
-                          {formatDateHeading(item.activityDate)} · {formatTime12h(item.startTime)} ·{' '}
-                          {item.status}
+                          {formatDateHeading(item.activityDate)} ·{' '}
+                          {formatTimeByMode(item.startTime, timeFormat)} · {item.status}
                         </p>
                       </div>
                       <span className="font-mono text-[13px] font-medium tabular-nums text-[var(--text-secondary)] shrink-0">

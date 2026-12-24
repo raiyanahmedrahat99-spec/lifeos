@@ -9,6 +9,7 @@ import {
   getTodayDateString,
 } from '../utils/timeUtils';
 import { DEFAULT_GREETING_BOUNDARIES } from '../config/categories';
+import { useTimeFormat } from './useTimeFormat';
 
 export interface LiveClockState {
   now: Date;
@@ -26,6 +27,7 @@ export function useLiveClock(
 ): LiveClockState {
   const [now, setNow] = useState<Date>(() => new Date());
   const [timeZone, setTimeZone] = useState<string>(() => getBrowserTimezone());
+  const { timeFormat } = useTimeFormat();
 
   useEffect(() => {
     const tick = () => {
@@ -52,7 +54,7 @@ export function useLiveClock(
   return {
     now,
     timeZone,
-    timeText: formatLiveClock(now, timeZone),
+    timeText: formatLiveClock(now, timeZone, timeFormat),
     dateText: formatFullDisplayDate(now, timeZone),
     todayDateStr: getTodayDateString(timeZone, now),
     hour,

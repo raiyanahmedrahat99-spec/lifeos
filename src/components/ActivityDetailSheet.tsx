@@ -1,7 +1,13 @@
 import { useState } from 'react';
 import { Calendar, Clock, Edit3, Globe, StickyNote, Trash2 } from 'lucide-react';
 import type { ActivityFormInput, ActivityRecord, CategoryDefinition } from '../types';
-import { formatDateHeading, formatDuration, formatTime12h } from '../utils/timeUtils';
+import {
+  formatDateHeading,
+  formatDuration,
+  formatSubmittedTimestamp,
+  formatTimeByMode,
+} from '../utils/timeUtils';
+import { useTimeFormat } from '../hooks/useTimeFormat';
 import { BottomSheet } from './BottomSheet';
 import { CategoryIcon } from './CategoryIcon';
 import { ActivityForm } from './ActivityForm';
@@ -31,8 +37,12 @@ export function ActivityDetailSheet({
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const { showToast } = useToast();
+  const { timeFormat } = useTimeFormat();
 
   const cat = activity ? categories.find((c) => c.id === activity.categoryId) : null;
+  const submittedAt = activity
+    ? formatSubmittedTimestamp(activity.createdAt, activity.timezone, timeFormat)
+    : null;
 
   const handleClose = () => {
     setEditing(false);
@@ -122,11 +132,21 @@ export function ActivityDetailSheet({
               <div className="py-3 flex items-center gap-3 text-[13.5px]">
                 <Clock className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
                 <span className="text-[var(--text-secondary)] flex-1">Time range</span>
-                <span className="font-medium font-mono text-[var(--text-primary)] tabular-nums">
-                  {formatTime12h(activity.startTime)} – {formatTime12h(activity.endTime)}
+                <span className="font-medium text-[var(--text-primary)] tabular-nums">
+                  {formatTimeByMode(activity.startTime, timeFormat)} –{' '}
+                  {formatTimeByMode(activity.endTime, timeFormat)}
                   {activity.crossesMidnight ? ' (+1d)' : ''}
                 </span>
               </div>
+              {submittedAt && (
+                <div className="py-3 flex items-center gap-3 text-[13.5px]">
+                  <Clock className="w-4 h-4 text-[var(--accent-secondary)] shrink-0" />
+                  <span className="text-[var(--text-secondary)] flex-1">Submitted at</span>
+                  <span className="font-medium text-[var(--accent-secondary)] tabular-nums">
+                    {submittedAt}
+                  </span>
+                </div>
+              )}
               <div className="py-3 flex items-center gap-3 text-[13.5px]">
                 <Globe className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
                 <span className="text-[var(--text-secondary)] flex-1">Timezone</span>

@@ -2,6 +2,49 @@ import type { GreetingBoundaries, ActivityRecord, OverlapConflict } from '../typ
 import { DEFAULT_GREETING_BOUNDARIES } from '../config/categories';
 
 export const MINUTES_PER_DAY = 1440;
+export type TimeFormatMode = '12h' | '24h';
+
+const TIME_FORMAT_STORAGE_KEY = 'app_time_format_pref';
+const TIME_FORMAT_EVENT = 'app:timeformat-change';
+
+export function getStoredTimeFormat(): TimeFormatMode {
+  if (typeof window === 'undefined') return '12h';
+  try {
+    const saved = window.localStorage.getItem(TIME_FORMAT_STORAGE_KEY);
+    return saved === '24h' ? '24h' : '12h';
+  } catch {
+    return '12h';
+  }
+}
+
+export function saveStoredTimeFormat(mode: TimeFormatMode): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(TIME_FORMAT_STORAGE_KEY, mode);
+    window.dispatchEvent(new CustomEvent(TIME_FORMAT_EVENT, { detail: mode }));
+  } catch {
+    // Ignore storage errors in restricted browser modes
+  }
+}
+
+export function subscribeTimeFormat(onChange: (mode: TimeFormatMode) => void): () => void {
+  if (typeof window === 'undefined') return () => {};
+  const handler = (event: Event) => {
+    const custom = event as CustomEvent<TimeFormatMode>;
+    onChange(custom.detail === '24h' ? '24h' : getStoredTimeFormat());
+  };
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === TIME_FORMAT_STORAGE_KEY) {
+      onChange(event.newValue === '24h' ? '24h' : '12h');
+    }
+  };
+  window.addEventListener(TIME_FORMAT_EVENT, handler);
+  window.addEventListener('storage', onStorage);
+  return () => {
+    window.removeEventListener(TIME_FORMAT_EVENT, handler);
+    window.removeEventListener('storage', onStorage);
+  };
+}
 
 export function getBrowserTimezone(): string {
   try {
@@ -61,17 +104,21 @@ export function getTodayDateString(timeZone = getBrowserTimezone(), now = new Da
   return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }
 
-export function formatLiveClock(date: Date, timeZone: string): string {
+export function formatLiveClock(
+  date: Date,
+  timeZone: string,
+  mode: TimeFormatMode = getStoredTimeFormat(),
+): string {
   try {
-    return new Intl.DateTimeFormat('en-US', {
+    return new Intl.DateTimeFormat(mode === '24h' ? 'en-GB' : 'en-US', {
       timeZone,
-      hour: 'numeric',
+      hour: mode === '24h' ? '2-digit' : 'numeric',
       minute: '2-digit',
       second: '2-digit',
-      hour12: true,
+      hour12: mode !== '24h',
     }).format(date);
   } catch {
-    return date.toLocaleTimeString('en-US');
+    return date.toLocaleTimeString(mode === '24h' ? 'en-GB' : 'en-US');
   }
 }
 
@@ -234,6 +281,60 @@ export function formatTime12h(timeStr: string): string {
   return `${h12}:${String(m).padStart(2, '0')} ${suffix}`;
 }
 
+export function formatTime24h(timeStr: string): string {
+  const mins = timeStringToMinutes(timeStr);
+  if (mins < 0) return timeStr;
+  const h24 = Math.floor(mins / 60);
+  const m = mins % 60;
+  return `${String(h24).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+export function formatTimeByMode(timeStr: string, mode: TimeFormatMode): string {
+  return mode === '24h' ? formatTime24h(timeStr) : formatTime12h(timeStr);
+}
+
+/** Converts Firestore Timestamp / Date / numeric ms into exact main clock submission time. */
+export function formatSubmittedTimestamp(
+  value: unknown,
+  timeZone = getBrowserTimezone(),
+  mode: TimeFormatMode = getStoredTimeFormat(),
+): string | null {
+  if (!value) return null;
+  let dateObj: Date | null = null;
+  if (value instanceof Date) {
+    dateObj = value;
+  } else if (
+    typeof value === 'object' &&
+    value !== null &&
+    'toDate' in value &&
+    typeof (value as { toDate: unknown }).toDate === 'function'
+  ) {
+    dateObj = (value as { toDate: () => Date }).toDate();
+  } else if (
+    typeof value === 'object' &&
+    value !== null &&
+    'seconds' in value &&
+    typeof (value as { seconds: unknown }).seconds === 'number'
+  ) {
+    dateObj = new Date((value as { seconds: number }).seconds * 1000);
+  } else if (typeof value === 'number') {
+    dateObj = new Date(value);
+  }
+  if (!dateObj || Number.isNaN(dateObj.getTime())) return null;
+
+  try {
+    return new Intl.DateTimeFormat(mode === '24h' ? 'en-GB' : 'en-US', {
+      timeZone,
+      hour: mode === '24h' ? '2-digit' : 'numeric',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: mode !== '24h',
+    }).format(dateObj);
+  } catch {
+    return dateObj.toLocaleTimeString(mode === '24h' ? 'en-GB' : 'en-US');
+  }
+}
+
 export function formatDuration(totalMinutes: number): string {
   const mins = Math.max(0, Math.round(totalMinutes));
   if (mins === 0) return '0m';
@@ -361,11 +462,16 @@ export function getSuggestedNextTimeSlot(
 ): { startTime: string; endTime: string } {
   const now = new Date();
   const { hour, minute } = getLocalDateParts(now, timeZone);
-  const roundedStart = Math.floor((hour * 60 + minute) / 15) * 15;
-  const start = dateStr === getTodayDateString(timeZone, now) ? roundedStart : 9 * 60;
-  const end = Math.min(start + 60, MINUTES_PER_DAY - 15);
+  if (dateStr === getTodayDateString(timeZone, now)) {
+    const exactNow = hour * 60 + minute;
+    const defaultStart = (exactNow - 30 + MINUTES_PER_DAY) % MINUTES_PER_DAY;
+    return {
+      startTime: minutesToTimeString(defaultStart),
+      endTime: minutesToTimeString(exactNow),
+    };
+  }
   return {
-    startTime: minutesToTimeString(start),
-    endTime: minutesToTimeString(end <= start ? (start + 30) % MINUTES_PER_DAY : end),
+    startTime: '09:00',
+    endTime: '10:00',
   };
 }

@@ -1,7 +1,12 @@
 import { motion } from 'framer-motion';
 import { ChevronRight, StickyNote } from 'lucide-react';
 import type { ActivityRecord, CategoryDefinition } from '../types';
-import { formatDuration, formatTime12h } from '../utils/timeUtils';
+import {
+  formatDuration,
+  formatSubmittedTimestamp,
+  formatTimeByMode,
+} from '../utils/timeUtils';
+import { useTimeFormat } from '../hooks/useTimeFormat';
 import { CategoryIcon } from './CategoryIcon';
 
 interface ActivityTimelineProps {
@@ -11,6 +16,7 @@ interface ActivityTimelineProps {
 }
 
 export function ActivityTimeline({ activities, categories, onSelect }: ActivityTimelineProps) {
+  const { timeFormat } = useTimeFormat();
   const catMap = new Map(categories.map((c) => [c.id, c]));
 
   return (
@@ -68,7 +74,8 @@ export function ActivityTimeline({ activities, categories, onSelect }: ActivityT
 
               <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 mt-1 text-[12px] text-[var(--text-secondary)]">
                 <span className="tabular-nums">
-                  {formatTime12h(activity.startTime)} – {formatTime12h(activity.endTime)}
+                  {formatTimeByMode(activity.startTime, timeFormat)} –{' '}
+                  {formatTimeByMode(activity.endTime, timeFormat)}
                   {activity.crossesMidnight ? ' (+1d)' : ''}
                 </span>
                 <span aria-hidden="true">·</span>
@@ -77,10 +84,25 @@ export function ActivityTimeline({ activities, categories, onSelect }: ActivityT
                 </span>
               </div>
 
-              <div className="flex items-center gap-2 mt-1 text-[11.5px]">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-1 text-[11.5px]">
                 <span className="font-medium" style={{ color: statusColor }}>
                   {activity.status}
                 </span>
+                {(() => {
+                  const sentAt = formatSubmittedTimestamp(
+                    activity.createdAt,
+                    activity.timezone,
+                    timeFormat,
+                  );
+                  return sentAt ? (
+                    <>
+                      <span className="text-[var(--text-muted)]" aria-hidden="true">·</span>
+                      <span className="text-[var(--text-muted)] tabular-nums">
+                        Sent {sentAt}
+                      </span>
+                    </>
+                  ) : null;
+                })()}
                 {activity.notes && (
                   <>
                     <span className="text-[var(--text-muted)]" aria-hidden="true">·</span>
