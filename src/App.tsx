@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ThemeProvider } from './contexts/ThemeContext';
@@ -20,6 +20,7 @@ import { AdminAnalyticsPage } from './pages/admin/AdminAnalyticsPage';
 import { AdminSettingsPage } from './pages/admin/AdminSettingsPage';
 import { BottomSheet } from './components/BottomSheet';
 import { ActivityForm } from './components/ActivityForm';
+import { WelcomeIntro } from './components/WelcomeIntro';
 
 function AppRoutes() {
   const { authReady, user, role } = useAuth();
@@ -34,6 +35,8 @@ function AppRoutes() {
   } = useData();
   const { route, navigate } = useRouter();
   const { showToast } = useToast();
+  const [introDone, setIntroDone] = useState(false);
+  const handleIntroComplete = useCallback(() => setIntroDone(true), []);
 
   // Strict route protection
   useEffect(() => {
@@ -72,6 +75,14 @@ function AppRoutes() {
           <p className="text-[13px] text-[var(--text-secondary)]">Loading...</p>
         </div>
       </div>
+    );
+  }
+
+  if (!role && !introDone) {
+    return (
+      <AnimatePresence mode="wait">
+        <WelcomeIntro onComplete={handleIntroComplete} />
+      </AnimatePresence>
     );
   }
 

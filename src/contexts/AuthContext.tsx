@@ -16,7 +16,7 @@ import {
   sendEmailVerification,
   type User,
 } from 'firebase/auth';
-import { auth, isFirebaseConfigured, testConnection } from '../config/firebase';
+import { auth, extractFirestoreMessage, isFirebaseConfigured, testConnection } from '../config/firebase';
 import {
   ADMIN_USER_EMAIL,
   DEFAULT_GREETING_BOUNDARIES,
@@ -197,7 +197,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [connectionStatus, setConnectionStatus] = useState<
     'checking' | 'online' | 'offline' | 'unconfigured'
   >(isFirebaseConfigured ? 'checking' : 'unconfigured');
-  const [authReady, setAuthReady] = useState(true);
+  const [authReady, setAuthReady] = useState(!isFirebaseConfigured);
   const [user, setUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [role, setRole] = useState<UserRole | null>(null);
@@ -297,7 +297,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  // Always start on the Login screen instantly on every fresh open/reload.
+  // Restore persisted Firebase session cleanly on refresh without hanging.
   useEffect(() => {
     if (!auth) {
       setRole(null);
@@ -306,7 +306,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return;
     }
 
+    const safetyTimer = window.setTimeout(() => {
+      setAuthReady(true);
+    }, 1500);
+
     const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
+      window.clearTimeout(safetyTimer);
+
       if (!firebaseUser) {
         setUser(null);
         setRole(null);
@@ -319,7 +325,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setUser(firebaseUser);
       if (syncRole) {
         setRole(syncRole);
-        setProfile((prev) => (prev?.uid === firebaseUser.uid ? prev : buildImmediateProfile(firebaseUser, syncRole)));
+        setProfile((prev) =>
+          prev?.uid === firebaseUser.uid ? prev : buildImmediateProfile(firebaseUser, syncRole),
+        );
         setAuthReady(true);
       }
 
@@ -339,7 +347,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       );
     });
 
-    return () => unsubscribe();
+    return () => {
+      window.clearTimeout(safetyTimer);
+      unsubscribe();
+    };
   }, [hydrateFirebaseUser]);
 
   const signInWithPassword = useCallback(
@@ -523,52 +534,79 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       const nextName =
         updates.displayName !== undefined ? updates.displayName.trim() : undefined;
+      const previousProfile = profile;
 
-      // Update UI & local cache immediately so greeting updates instantaneously
-      if (nextName !== undefined && targetUid === user.uid) {
-        writeCachedDisplayName(user.uid, nextName);
-      }
-      if (targetUid === user.uid) {
-        setProfile((prev) =>
-          prev
-            ? {
-                ...prev,
-                ...(nextName !== undefined ? { displayName: nextName } : {}),
-                ...(updates.timezone !== undefined ? { timezone: updates.timezone } : {}),
-                themePreference: 'dark',
-              }
-            : prev,
-        );
-      }
-
-      // Personal User only persists displayName & timezone to Firestore (non-blocking with timeout)
+      // Personal User persists displayName & timezone to Firestore (creating parent doc if missing)
       if (isSelfUser) {
         const safeUpdates: { displayName?: string; timezone?: string } = {};
         if (nextName !== undefined) safeUpdates.displayName = nextName;
         if (updates.timezone !== undefined) safeUpdates.timezone = updates.timezone;
 
-        void withTimeout(updateProfileDoc(targetUid, safeUpdates), 4000).catch(() => {
-          void withTimeout(
-            createUserProfile({
-              uid: user.uid,
-              email: user.email || '',
-              role: 'user',
-              displayName: nextName ?? profile?.displayName ?? '',
-              timezone: updates.timezone || getBrowserTimezone(),
-              themePreference: 'dark',
-            }),
-            4000,
-          ).catch(() => {});
-        });
-        return;
+        try {
+          if (!user.emailVerified) {
+            await withTimeout(user.reload(), 3000).catch(() => {});
+            await withTimeout(user.getIdToken(true), 3000).catch(() => {});
+          }
+          const existing = await withTimeout(fetchUserProfile(targetUid), 5000);
+          if (existing) {
+            await withTimeout(updateProfileDoc(targetUid, safeUpdates), 8000);
+          } else {
+            await withTimeout(
+              createUserProfile({
+                uid: user.uid,
+                email: user.email || '',
+                role: 'user',
+                displayName: nextName ?? profile?.displayName ?? '',
+                timezone: updates.timezone || getBrowserTimezone(),
+                themePreference: 'dark',
+              }),
+              8000,
+            );
+          }
+          if (nextName !== undefined) writeCachedDisplayName(user.uid, nextName);
+          setProfile((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  ...(nextName !== undefined ? { displayName: nextName } : {}),
+                  ...(updates.timezone !== undefined ? { timezone: updates.timezone } : {}),
+                  themePreference: 'dark',
+                }
+              : prev,
+          );
+          return;
+        } catch (err) {
+          if (previousProfile) setProfile(previousProfile);
+          throw new Error(extractFirestoreMessage(err));
+        }
       }
 
-      void withTimeout(
-        updateProfileDoc(targetUid, { ...updates, themePreference: 'dark' }),
-        4000,
-      ).catch(() => {});
+      try {
+        await withTimeout(
+          updateProfileDoc(targetUid, { ...updates, themePreference: 'dark' }),
+          8000,
+        );
+        if (nextName !== undefined && targetUid === user.uid) {
+          writeCachedDisplayName(user.uid, nextName);
+        }
+        if (targetUid === user.uid) {
+          setProfile((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  ...(nextName !== undefined ? { displayName: nextName } : {}),
+                  ...(updates.timezone !== undefined ? { timezone: updates.timezone } : {}),
+                  themePreference: 'dark',
+                }
+              : prev,
+          );
+        }
+      } catch (err) {
+        if (previousProfile && targetUid === user.uid) setProfile(previousProfile);
+        throw new Error(extractFirestoreMessage(err));
+      }
     },
-    [profile?.displayName, role, user],
+    [profile, role, user],
   );
 
   const greetingBoundaries: GreetingBoundaries = useMemo(

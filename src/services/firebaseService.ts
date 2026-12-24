@@ -86,6 +86,7 @@ export async function markSetupLocked(role: UserRole): Promise<void> {
 export function subscribeUserProfile(
   uid: string,
   onUpdate: (profile: UserProfile | null) => void,
+  onError?: (error: unknown) => void,
 ): Unsubscribe {
   const firestore = requireDb();
   return onSnapshot(
@@ -93,8 +94,8 @@ export function subscribeUserProfile(
     (snap) => {
       onUpdate(snap.exists() ? (snap.data() as UserProfile) : null);
     },
-    () => {
-      // Ignore transient offline/permission errors silently
+    (error) => {
+      onError?.(error);
     },
   );
 }
@@ -207,6 +208,23 @@ export async function updateUserProfile(
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
+}
+
+export function subscribePersonalUserProfiles(
+  onUpdate: (profiles: UserProfile[]) => void,
+  onError?: (error: unknown) => void,
+): Unsubscribe {
+  const firestore = requireDb();
+  const q = query(collection(firestore, 'users'), where('role', '==', 'user'), limit(10));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      onUpdate(snapshot.docs.map((d) => d.data() as UserProfile));
+    },
+    (error) => {
+      onError?.(error);
+    },
+  );
 }
 
 export async function listPersonalUserProfiles(): Promise<UserProfile[]> {
@@ -384,6 +402,7 @@ export async function fetchCustomCategories(userId: string): Promise<CustomCateg
 export function subscribeCategories(
   userId: string,
   onUpdate: (categories: CustomCategory[]) => void,
+  onError?: (error: unknown) => void,
 ): Unsubscribe {
   const firestore = requireDb();
   const q = query(collection(firestore, 'users', userId, 'categories'), limit(60));
@@ -392,8 +411,8 @@ export function subscribeCategories(
     (snapshot) => {
       onUpdate(snapshot.docs.map((d) => d.data() as CustomCategory));
     },
-    () => {
-      // Ignore transient offline/permission errors silently
+    (error) => {
+      onError?.(error);
     },
   );
 }
@@ -475,6 +494,7 @@ export async function deleteCustomCategory(userId: string, categoryId: string): 
 export function subscribeReflections(
   userId: string,
   onUpdate: (reflections: DailyReflection[]) => void,
+  onError?: (error: unknown) => void,
 ): Unsubscribe {
   const firestore = requireDb();
   const q = query(
@@ -487,8 +507,8 @@ export function subscribeReflections(
     (snapshot) => {
       onUpdate(snapshot.docs.map((d) => d.data() as DailyReflection));
     },
-    () => {
-      // Ignore transient offline/permission errors silently
+    (error) => {
+      onError?.(error);
     },
   );
 }
@@ -551,6 +571,22 @@ export async function saveDailyReflection(
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
+}
+
+export function subscribeAdminSettings(
+  onUpdate: (settings: AdminSettings | null) => void,
+  onError?: (error: unknown) => void,
+): Unsubscribe {
+  const firestore = requireDb();
+  return onSnapshot(
+    doc(firestore, 'adminSettings', 'default'),
+    (snap) => {
+      onUpdate(snap.exists() ? (snap.data() as AdminSettings) : null);
+    },
+    (error) => {
+      onError?.(error);
+    },
+  );
 }
 
 export async function fetchAdminSettings(): Promise<AdminSettings | null> {

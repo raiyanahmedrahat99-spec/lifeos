@@ -12,6 +12,7 @@ import {
   DEFAULT_CATEGORIES,
   PERSONAL_USER_EMAIL,
 } from '../config/categories';
+import { extractFirestoreMessage } from '../config/firebase';
 import {
   adminUpdateUserGreetingBoundaries,
   createActivity,
@@ -25,7 +26,9 @@ import {
   saveAdminSettings,
   saveDailyReflection,
   subscribeActivities,
+  subscribeAdminSettings,
   subscribeCategories,
+  subscribePersonalUserProfiles,
   subscribeReflections,
   subscribeUserProfile,
   updateActivity,
@@ -44,33 +47,6 @@ import type {
 import { useAuth } from './AuthContext';
 import { calculateIntervalDuration, getBrowserTimezone } from '../utils/timeUtils';
 import { withTimeout } from '../utils/asyncUtils';
-
-const CACHE_KEYS = {
-  activities: 'app_data_activities_v1',
-  categories: 'app_data_categories_v1',
-  reflections: 'app_data_reflections_v1',
-  adminSettings: 'app_data_admin_settings_v1',
-} as const;
-
-function readJsonCache<T>(key: string, fallback: T): T {
-  if (typeof window === 'undefined') return fallback;
-  try {
-    const raw = window.localStorage.getItem(key);
-    if (!raw) return fallback;
-    return JSON.parse(raw) as T;
-  } catch {
-    return fallback;
-  }
-}
-
-function writeJsonCache<T>(key: string, value: T) {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(key, JSON.stringify(value));
-  } catch {
-    // Ignore storage quota or private browsing errors
-  }
-}
 
 function buildFallbackPersonalProfile(): UserProfile {
   return {
@@ -152,32 +128,61 @@ function getLocalTodayString(): string {
   ).padStart(2, '0')}`;
 }
 
+function sortActivities(list: ActivityRecord[]): ActivityRecord[] {
+  return [...list].sort((a, b) => {
+    const d = b.activityDate.localeCompare(a.activityDate);
+    if (d !== 0) return d;
+    return b.startTime.localeCompare(a.startTime);
+  });
+}
+
+function pickPreferredPersonalUser(
+  usersList: UserProfile[],
+  primaryUserUid?: string,
+): UserProfile | null {
+  if (usersList.length === 0) return null;
+  return (
+    usersList.find(
+      (u) =>
+        u.email?.toLowerCase() === PERSONAL_USER_EMAIL.toLowerCase() &&
+        u.uid !== 'managed-personal-user',
+    ) ||
+    usersList.find((u) => u.uid !== 'managed-personal-user') ||
+    usersList.find((u) => u.email?.toLowerCase() === PERSONAL_USER_EMAIL.toLowerCase()) ||
+    usersList.find((u) => u.uid === primaryUserUid) ||
+    usersList[0]
+  );
+}
+
 export function DataProvider({ children }: { children: ReactNode }) {
   const { authReady, user, profile, role } = useAuth();
   const [targetUserId, setTargetUserId] = useState<string | null>(null);
   const [targetUserProfile, setTargetUserProfile] = useState<UserProfile | null>(null);
   const [availableUsers, setAvailableUsers] = useState<UserProfile[]>([]);
-  const [activities, setActivities] = useState<ActivityRecord[]>(() =>
-    readJsonCache<ActivityRecord[]>(CACHE_KEYS.activities, []),
-  );
-  const [customCategories, setCustomCategories] = useState<CustomCategory[]>(() =>
-    readJsonCache<CustomCategory[]>(CACHE_KEYS.categories, []),
-  );
-  const [reflections, setReflections] = useState<DailyReflection[]>(() =>
-    readJsonCache<DailyReflection[]>(CACHE_KEYS.reflections, []),
-  );
-  const [adminSettings, setAdminSettings] = useState<AdminSettings | null>(() =>
-    readJsonCache<AdminSettings | null>(CACHE_KEYS.adminSettings, null),
-  );
+  const [activities, setActivities] = useState<ActivityRecord[]>([]);
+  const [customCategories, setCustomCategories] = useState<CustomCategory[]>([]);
+  const [reflections, setReflections] = useState<DailyReflection[]>([]);
+  const [adminSettings, setAdminSettings] = useState<AdminSettings | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [isOffline, setIsOffline] = useState(!navigator.onLine);
+  const [isOffline, setIsOffline] = useState(
+    typeof navigator !== 'undefined' ? !navigator.onLine : false,
+  );
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [quickAddDate, setQuickAddDate] = useState(getLocalTodayString);
 
-  const deletedActivityIdsRef = useRef<Set<string>>(new Set());
-  const deletedCategoryIdsRef = useRef<Set<string>>(new Set());
+  // Track only actively pending writes so server snapshots remain single source of truth
+  const inFlightActivityIdsRef = useRef<Set<string>>(new Set());
+  const inFlightDeletedActivityIdsRef = useRef<Set<string>>(new Set());
+  const inFlightCategoryIdsRef = useRef<Set<string>>(new Set());
+  const inFlightDeletedCategoryIdsRef = useRef<Set<string>>(new Set());
   const verifiedParentIdsRef = useRef<Set<string>>(new Set());
+  const manualAdminSelectionRef = useRef<string | null>(null);
+  const primaryUserUidRef = useRef<string | undefined>(undefined);
+
+  useEffect(() => {
+    primaryUserUidRef.current = adminSettings?.primaryUserUid;
+  }, [adminSettings?.primaryUserUid]);
 
   const canManageActivities = role === 'user' || role === 'admin';
   const canManageCategories = role === 'admin';
@@ -192,23 +197,6 @@ export function DataProvider({ children }: { children: ReactNode }) {
     setQuickAddOpen(false);
   }, []);
 
-  // Persist local mirror caches so refreshes & offline sessions never lose entries
-  useEffect(() => {
-    writeJsonCache(CACHE_KEYS.activities, activities);
-  }, [activities]);
-
-  useEffect(() => {
-    writeJsonCache(CACHE_KEYS.categories, customCategories);
-  }, [customCategories]);
-
-  useEffect(() => {
-    writeJsonCache(CACHE_KEYS.reflections, reflections);
-  }, [reflections]);
-
-  useEffect(() => {
-    if (adminSettings) writeJsonCache(CACHE_KEYS.adminSettings, adminSettings);
-  }, [adminSettings]);
-
   useEffect(() => {
     const onOnline = () => setIsOffline(false);
     const onOffline = () => setIsOffline(true);
@@ -220,15 +208,21 @@ export function DataProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  // Safely ensure parent users/{uid} document exists before child writes without overwriting saved fields
+  // Safely ensure parent users/{uid} exists before writing subcollection documents
   const ensureParentProfileExists = useCallback(
     async (uid: string) => {
       if (verifiedParentIdsRef.current.has(uid)) return;
-      const existing = await withTimeout(fetchUserProfile(uid), 3000).catch(() => null);
+      if (user && uid === user.uid && !user.emailVerified) {
+        await withTimeout(user.reload(), 3000).catch(() => {});
+        await withTimeout(user.getIdToken(true), 3000).catch(() => {});
+      }
+
+      const existing = await withTimeout(fetchUserProfile(uid), 5000).catch(() => null);
       if (existing) {
         verifiedParentIdsRef.current.add(uid);
         return;
       }
+
       await withTimeout(
         createUserProfile({
           uid,
@@ -241,168 +235,194 @@ export function DataProvider({ children }: { children: ReactNode }) {
           timezone: getBrowserTimezone(),
           themePreference: 'dark',
         }),
-        3500,
-      )
-        .then(() => {
-          verifiedParentIdsRef.current.add(uid);
-        })
-        .catch(() => {});
+        6000,
+      );
+      verifiedParentIdsRef.current.add(uid);
     },
     [profile?.displayName, targetUserProfile?.displayName, user],
   );
 
-  // Resolve target user instantly without ever hanging on loading
+  // Cleanly resolve target user & live-watch personal user profiles for Administrator
   useEffect(() => {
-    let cancelled = false;
-
     if (!authReady || !role || !user) {
       setTargetUserId(null);
       setTargetUserProfile(null);
       setAvailableUsers([]);
+      setActivities([]);
+      setCustomCategories([]);
+      setReflections([]);
+      setAdminSettings(null);
+      setError(null);
       setLoading(false);
+      verifiedParentIdsRef.current.clear();
+      inFlightActivityIdsRef.current.clear();
+      inFlightDeletedActivityIdsRef.current.clear();
+      inFlightCategoryIdsRef.current.clear();
+      inFlightDeletedCategoryIdsRef.current.clear();
+      manualAdminSelectionRef.current = null;
       return;
     }
 
     if (role === 'user') {
+      manualAdminSelectionRef.current = null;
       setTargetUserId(user.uid);
       setTargetUserProfile(profile);
       setAvailableUsers(profile ? [profile] : []);
-      setLoading(false);
       return;
     }
 
-    // Administrator: show UI immediately using fallback profile while Firestore resolves
+    // Administrator: start with fallback immediately so UI renders cleanly,
+    // and live-subscribe to all Personal User docs so real UID mirrors automatically!
     const fallbackProfile = buildFallbackPersonalProfile();
     setTargetUserId((prev) => prev || fallbackProfile.uid);
     setTargetUserProfile((prev) => prev || fallbackProfile);
     setAvailableUsers((prev) => (prev.length > 0 ? prev : [fallbackProfile]));
-    setLoading(false);
     setError(null);
 
-    Promise.all([
-      withTimeout(listPersonalUserProfiles(), 3500).catch(() => [] as UserProfile[]),
-      withTimeout(fetchAdminSettings(), 3500).catch(() => null),
-    ]).then(([usersList, settings]) => {
-      if (cancelled) return;
+    const unsubSettings = subscribeAdminSettings((settings) => {
       if (settings) setAdminSettings(settings);
-      if (usersList.length > 0) {
+    });
+
+    const unsubUsers = subscribePersonalUserProfiles(
+      (usersList) => {
+        if (usersList.length === 0) {
+          setAvailableUsers([fallbackProfile]);
+          return;
+        }
         setAvailableUsers(usersList);
+
+        const manuallyPicked = manualAdminSelectionRef.current
+          ? usersList.find((u) => u.uid === manualAdminSelectionRef.current) ?? null
+          : null;
         const preferred =
-          usersList.find(
-            (u) =>
-              u.email?.toLowerCase() === PERSONAL_USER_EMAIL.toLowerCase() &&
-              u.uid !== 'managed-personal-user',
-          ) ||
-          usersList.find((u) => u.email?.toLowerCase() === PERSONAL_USER_EMAIL.toLowerCase()) ||
-          usersList.find((u) => u.uid === settings?.primaryUserUid) ||
-          usersList[0];
+          manuallyPicked || pickPreferredPersonalUser(usersList, primaryUserUidRef.current);
+
         if (preferred) {
           verifiedParentIdsRef.current.add(preferred.uid);
           setTargetUserId(preferred.uid);
           setTargetUserProfile(preferred);
         }
-      } else {
-        void ensureParentProfileExists('managed-personal-user');
-      }
-    });
+      },
+      (err) => {
+        setError(extractFirestoreMessage(err));
+      },
+    );
 
     return () => {
-      cancelled = true;
+      unsubSettings();
+      unsubUsers();
     };
-  }, [authReady, user, role, profile, ensureParentProfileExists]);
+  }, [authReady, user, role, profile]);
 
-  // Real-time two-way Firestore subscriptions:
-  // 1. User profile (so Personal User name changes show live on Admin Overview)
-  // 2. Activities (so Personal User logs/edits/deletes show live on Admin & vice versa)
-  // 3. Categories (both targetUserId & managed-personal-user so Admin categories appear live for Personal User)
-  // 4. Reflections (so Admin daily notes appear live on Personal User Home)
+  // Direct real-time Firestore mirror subscriptions for the active targetUserId
   useEffect(() => {
-    if (!authReady || !user || !targetUserId) return;
+    if (!authReady || !user || !role || !targetUserId) return;
 
     setError(null);
+    setLoading(true);
+    setActivities([]);
+    setReflections([]);
+
     const primaryCatsMap = new Map<string, CustomCategory>();
     const fallbackCatsMap = new Map<string, CustomCategory>();
 
+    const loadingSafetyTimer = window.setTimeout(() => {
+      setLoading(false);
+    }, 4500);
+
     const mergeAndSetCategories = () => {
       const mergedByName = new Map<string, CustomCategory>();
-      // Fallback (managed-personal-user) first, targetUserId takes precedence
+      // Fallback (managed-personal-user) first; targetUserId takes precedence
       for (const cat of fallbackCatsMap.values()) {
-        if (deletedCategoryIdsRef.current.has(cat.id)) continue;
+        if (inFlightDeletedCategoryIdsRef.current.has(cat.id)) continue;
         mergedByName.set(cat.name.trim().toLowerCase(), cat);
       }
       for (const cat of primaryCatsMap.values()) {
-        if (deletedCategoryIdsRef.current.has(cat.id)) continue;
+        if (inFlightDeletedCategoryIdsRef.current.has(cat.id)) continue;
         mergedByName.set(cat.name.trim().toLowerCase(), cat);
       }
-      const mergedList = Array.from(mergedByName.values());
-      if (mergedList.length > 0) {
-        setCustomCategories((prev) => {
-          const next = new Map<string, CustomCategory>();
-          for (const c of prev) {
-            if (!deletedCategoryIdsRef.current.has(c.id)) {
-              next.set(c.name.trim().toLowerCase(), c);
-            }
-          }
-          for (const c of mergedList) {
+
+      setCustomCategories((prev) => {
+        const next = new Map<string, CustomCategory>(mergedByName);
+        // Preserve only actively pending in-flight category creations
+        for (const c of prev) {
+          if (
+            inFlightCategoryIdsRef.current.has(c.id) &&
+            !inFlightDeletedCategoryIdsRef.current.has(c.id)
+          ) {
             next.set(c.name.trim().toLowerCase(), c);
           }
-          return Array.from(next.values());
-        });
-      }
+        }
+        return Array.from(next.values());
+      });
     };
 
-    const unsubProfile =
-      role === 'admin'
-        ? subscribeUserProfile(targetUserId, (remoteProfile) => {
-            if (remoteProfile) {
-              verifiedParentIdsRef.current.add(targetUserId);
-              setTargetUserProfile(remoteProfile);
-              setAvailableUsers((prev) =>
-                prev.some((u) => u.uid === remoteProfile.uid)
-                  ? prev.map((u) => (u.uid === remoteProfile.uid ? remoteProfile : u))
-                  : [...prev, remoteProfile],
-              );
-            }
-          })
-        : () => {};
+    const unsubProfile = subscribeUserProfile(
+      targetUserId,
+      (remoteProfile) => {
+        if (!remoteProfile) return;
+        verifiedParentIdsRef.current.add(targetUserId);
+        setTargetUserProfile(remoteProfile);
+        if (role === 'admin') {
+          setAvailableUsers((prev) =>
+            prev.some((u) => u.uid === remoteProfile.uid)
+              ? prev.map((u) => (u.uid === remoteProfile.uid ? remoteProfile : u))
+              : [...prev, remoteProfile],
+          );
+        }
+      },
+      () => {
+        // Non-fatal if doc does not exist yet
+      },
+    );
 
     const unsubActivities = subscribeActivities(
       targetUserId,
       (remoteRecords) => {
-        const filteredRemote = remoteRecords.filter(
-          (r) => !deletedActivityIdsRef.current.has(r.id),
-        );
+        window.clearTimeout(loadingSafetyTimer);
+        const serverIds = new Set(remoteRecords.map((r) => r.id));
+
         setActivities((prev) => {
           const byId = new Map<string, ActivityRecord>();
-          // Keep any optimistic local record created for this user that isn't deleted
+          // Server snapshot is the single source of truth
+          for (const remoteItem of remoteRecords) {
+            if (inFlightDeletedActivityIdsRef.current.has(remoteItem.id)) continue;
+            byId.set(remoteItem.id, remoteItem);
+          }
+          // Overlay only actively pending in-flight local writes not yet echoed by server
           for (const localItem of prev) {
-            if (deletedActivityIdsRef.current.has(localItem.id)) continue;
-            if (localItem.userId === targetUserId || remoteRecords.length === 0) {
+            if (
+              inFlightActivityIdsRef.current.has(localItem.id) &&
+              !inFlightDeletedActivityIdsRef.current.has(localItem.id) &&
+              !serverIds.has(localItem.id) &&
+              localItem.userId === targetUserId
+            ) {
               byId.set(localItem.id, localItem);
             }
           }
-          // Remote server snapshot always wins for matching IDs
-          for (const remoteItem of filteredRemote) {
-            byId.set(remoteItem.id, remoteItem);
-          }
-          return Array.from(byId.values()).sort((a, b) => {
-            const d = b.activityDate.localeCompare(a.activityDate);
-            if (d !== 0) return d;
-            return b.startTime.localeCompare(a.startTime);
-          });
+          return sortActivities(Array.from(byId.values()));
         });
+        setError(null);
         setLoading(false);
       },
-      () => {
+      (err) => {
+        window.clearTimeout(loadingSafetyTimer);
+        setError(extractFirestoreMessage(err));
         setLoading(false);
       },
     );
 
-    const unsubCatsPrimary = subscribeCategories(targetUserId, (cats) => {
-      primaryCatsMap.clear();
-      for (const c of cats) primaryCatsMap.set(c.id, c);
-      mergeAndSetCategories();
-    });
+    const unsubCatsPrimary = subscribeCategories(
+      targetUserId,
+      (cats) => {
+        primaryCatsMap.clear();
+        for (const c of cats) primaryCatsMap.set(c.id, c);
+        mergeAndSetCategories();
+      },
+      (err) => {
+        setError((prev) => prev || extractFirestoreMessage(err));
+      },
+    );
 
     const unsubCatsFallback =
       targetUserId !== 'managed-personal-user'
@@ -414,19 +434,13 @@ export function DataProvider({ children }: { children: ReactNode }) {
         : () => {};
 
     const unsubReflections = subscribeReflections(targetUserId, (remoteRefs) => {
-      if (remoteRefs.length > 0) {
-        setReflections((prev) => {
-          const map = new Map<string, DailyReflection>();
-          for (const r of prev) map.set(r.reflectionDate, r);
-          for (const r of remoteRefs) map.set(r.reflectionDate, r);
-          return Array.from(map.values()).sort((a, b) =>
-            b.reflectionDate.localeCompare(a.reflectionDate),
-          );
-        });
-      }
+      setReflections(
+        [...remoteRefs].sort((a, b) => b.reflectionDate.localeCompare(a.reflectionDate)),
+      );
     });
 
     return () => {
+      window.clearTimeout(loadingSafetyTimer);
       unsubProfile();
       unsubActivities();
       unsubCatsPrimary();
@@ -438,32 +452,34 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const refreshData = useCallback(async () => {
     if (!user) return;
     if (role === 'admin') {
-      const [usersList, settings] = await Promise.all([
-        withTimeout(listPersonalUserProfiles(), 3500).catch(() => [] as UserProfile[]),
-        withTimeout(fetchAdminSettings(), 3500).catch(() => null),
-      ]);
-      if (settings) setAdminSettings(settings);
-      if (usersList.length > 0) {
-        setAvailableUsers(usersList);
-        const preferred =
-          usersList.find(
-            (u) =>
-              u.email?.toLowerCase() === PERSONAL_USER_EMAIL.toLowerCase() &&
-              u.uid !== 'managed-personal-user',
-          ) ||
-          usersList.find((u) => u.uid === targetUserId) ||
-          usersList[0];
-        if (preferred) {
-          setTargetUserId(preferred.uid);
-          setTargetUserProfile(preferred);
+      try {
+        const [usersList, settings] = await Promise.all([
+          withTimeout(listPersonalUserProfiles(), 6000),
+          withTimeout(fetchAdminSettings(), 6000).catch(() => null),
+        ]);
+        if (settings) setAdminSettings(settings);
+        if (usersList.length > 0) {
+          setAvailableUsers(usersList);
+          const preferred = pickPreferredPersonalUser(
+            usersList,
+            settings?.primaryUserUid ?? primaryUserUidRef.current,
+          );
+          if (preferred) {
+            setTargetUserId(preferred.uid);
+            setTargetUserProfile(preferred);
+          }
         }
+        setError(null);
+      } catch (err) {
+        setError(extractFirestoreMessage(err));
       }
     }
-  }, [role, targetUserId, user]);
+  }, [role, user]);
 
   const selectAdminTargetUser = useCallback(
     (uid: string) => {
       if (role !== 'admin') return;
+      manualAdminSelectionRef.current = uid;
       const found = availableUsers.find((u) => u.uid === uid) ?? null;
       setTargetUserId(found?.uid ?? null);
       setTargetUserProfile(found);
@@ -471,11 +487,11 @@ export function DataProvider({ children }: { children: ReactNode }) {
     [availableUsers, role],
   );
 
-  // Instant optimistic Activity CRUD using identical IDs locally & in Firestore
+  // Real Firestore-backed Activity CRUD with optimistic UI and honest rollback on failure
   const addActivity = useCallback(
     async (input: ActivityFormInput) => {
       if (!user || !role) throw new Error('Sign in to save activities.');
-      const activeUid = targetUserId || user.uid;
+      const activeUid = role === 'user' ? user.uid : targetUserId || 'managed-personal-user';
       const activityId = makeLocalId('act');
       const { durationMinutes, crossesMidnight } = calculateIntervalDuration(
         input.startTime,
@@ -502,16 +518,23 @@ export function DataProvider({ children }: { children: ReactNode }) {
         updatedAt: new Date(),
       };
 
-      deletedActivityIdsRef.current.delete(activityId);
-      setActivities((prev) => [localRecord, ...prev]);
+      inFlightDeletedActivityIdsRef.current.delete(activityId);
+      inFlightActivityIdsRef.current.add(activityId);
+      setActivities((prev) => sortActivities([localRecord, ...prev]));
 
-      // Ensure parent user doc exists BEFORE creating child activity (awaited inside background task)
-      void (async () => {
+      try {
         await ensureParentProfileExists(activeUid);
-        await withTimeout(createActivity(activeUid, input, activityId), 5000).catch(() => {});
-      })();
-
-      return localRecord;
+        const saved = await withTimeout(createActivity(activeUid, input, activityId), 8000);
+        inFlightActivityIdsRef.current.delete(activityId);
+        setError(null);
+        return saved;
+      } catch (err) {
+        inFlightActivityIdsRef.current.delete(activityId);
+        setActivities((prev) => prev.filter((a) => a.id !== activityId));
+        const message = extractFirestoreMessage(err);
+        setError(message);
+        throw new Error(message);
+      }
     },
     [ensureParentProfileExists, role, targetUserId, user],
   );
@@ -519,44 +542,54 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const editActivity = useCallback(
     async (activityId: string, input: ActivityFormInput) => {
       if (!user || !role) throw new Error('Sign in to edit activities.');
-      const activeUid = targetUserId || user.uid;
+      const activeUid = role === 'user' ? user.uid : targetUserId || 'managed-personal-user';
       const { durationMinutes, crossesMidnight } = calculateIntervalDuration(
         input.startTime,
         input.endTime,
       );
 
-      setActivities((prev) =>
-        prev.map((a) =>
-          a.id === activityId
-            ? {
-                ...a,
-                title: input.title.trim(),
-                categoryId: input.categoryId,
-                categoryName: input.categoryName,
-                subcategoryId: input.subcategoryId || '',
-                subcategoryName: input.subcategoryName || '',
-                appName: input.appName || '',
-                activityDate: input.activityDate,
-                startTime: input.startTime,
-                endTime: input.endTime,
-                durationMinutes,
-                crossesMidnight,
-                status: input.status,
-                notes: input.notes || '',
-                timezone: input.timezone || a.timezone,
-                updatedAt: new Date(),
-              }
-            : a,
-        ),
-      );
+      let previousSnapshot: ActivityRecord[] = [];
+      inFlightActivityIdsRef.current.add(activityId);
+      setActivities((prev) => {
+        previousSnapshot = prev;
+        return sortActivities(
+          prev.map((a) =>
+            a.id === activityId
+              ? {
+                  ...a,
+                  title: input.title.trim(),
+                  categoryId: input.categoryId,
+                  categoryName: input.categoryName,
+                  subcategoryId: input.subcategoryId || '',
+                  subcategoryName: input.subcategoryName || '',
+                  appName: input.appName || '',
+                  activityDate: input.activityDate,
+                  startTime: input.startTime,
+                  endTime: input.endTime,
+                  durationMinutes,
+                  crossesMidnight,
+                  status: input.status,
+                  notes: input.notes || '',
+                  timezone: input.timezone || a.timezone,
+                  updatedAt: new Date(),
+                }
+              : a,
+          ),
+        );
+      });
 
-      void (async () => {
+      try {
         await ensureParentProfileExists(activeUid);
-        await withTimeout(updateActivity(activeUid, activityId, input), 5000).catch(async () => {
-          // If the record only existed locally before, create it with the exact same ID
-          await withTimeout(createActivity(activeUid, input, activityId), 5000).catch(() => {});
-        });
-      })();
+        await withTimeout(updateActivity(activeUid, activityId, input), 8000);
+        inFlightActivityIdsRef.current.delete(activityId);
+        setError(null);
+      } catch (err) {
+        inFlightActivityIdsRef.current.delete(activityId);
+        setActivities(previousSnapshot);
+        const message = extractFirestoreMessage(err);
+        setError(message);
+        throw new Error(message);
+      }
     },
     [ensureParentProfileExists, role, targetUserId, user],
   );
@@ -564,16 +597,31 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const deleteActivity = useCallback(
     async (activityId: string) => {
       if (!user || !role) throw new Error('Sign in to delete activities.');
-      const activeUid = targetUserId || user.uid;
+      const activeUid = role === 'user' ? user.uid : targetUserId || 'managed-personal-user';
 
-      deletedActivityIdsRef.current.add(activityId);
-      setActivities((prev) => prev.filter((a) => a.id !== activityId));
-      void withTimeout(removeActivity(activeUid, activityId), 5000).catch(() => {});
+      let previousSnapshot: ActivityRecord[] = [];
+      inFlightDeletedActivityIdsRef.current.add(activityId);
+      setActivities((prev) => {
+        previousSnapshot = prev;
+        return prev.filter((a) => a.id !== activityId);
+      });
+
+      try {
+        await withTimeout(removeActivity(activeUid, activityId), 8000);
+        inFlightDeletedActivityIdsRef.current.delete(activityId);
+        setError(null);
+      } catch (err) {
+        inFlightDeletedActivityIdsRef.current.delete(activityId);
+        setActivities(previousSnapshot);
+        const message = extractFirestoreMessage(err);
+        setError(message);
+        throw new Error(message);
+      }
     },
     [role, targetUserId, user],
   );
 
-  // Instant optimistic Category CRUD (Admin only) using identical IDs
+  // Real Firestore-backed Category CRUD (Admin only) with rollback on failure
   const addCategory = useCallback(
     async (params: { name: string; iconKey: string; colorHex: string; subcategories: string[] }) => {
       if (role !== 'admin' || !user) {
@@ -593,7 +641,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
         updatedAt: new Date(),
       };
 
-      deletedCategoryIdsRef.current.delete(categoryId);
+      inFlightDeletedCategoryIdsRef.current.delete(categoryId);
+      inFlightCategoryIdsRef.current.add(categoryId);
       setCustomCategories((prev) => {
         if (prev.some((c) => c.name.trim().toLowerCase() === localCat.name.toLowerCase())) {
           return prev;
@@ -601,14 +650,22 @@ export function DataProvider({ children }: { children: ReactNode }) {
         return [...prev, localCat];
       });
 
-      void (async () => {
+      try {
         await ensureParentProfileExists(activeUid);
-        await withTimeout(createCustomCategory(activeUid, params, categoryId), 5000).catch(
-          () => {},
+        const saved = await withTimeout(
+          createCustomCategory(activeUid, params, categoryId),
+          8000,
         );
-      })();
-
-      return localCat;
+        inFlightCategoryIdsRef.current.delete(categoryId);
+        setError(null);
+        return saved;
+      } catch (err) {
+        inFlightCategoryIdsRef.current.delete(categoryId);
+        setCustomCategories((prev) => prev.filter((c) => c.id !== categoryId));
+        const message = extractFirestoreMessage(err);
+        setError(message);
+        throw new Error(message);
+      }
     },
     [ensureParentProfileExists, role, targetUserId, user],
   );
@@ -622,23 +679,29 @@ export function DataProvider({ children }: { children: ReactNode }) {
         throw new Error('Only the Administrator can edit categories.');
       }
       const activeUid = targetUserId || 'managed-personal-user';
-      setCustomCategories((prev) =>
-        prev.map((c) =>
+      let previousSnapshot: CustomCategory[] = [];
+      inFlightCategoryIdsRef.current.add(categoryId);
+      setCustomCategories((prev) => {
+        previousSnapshot = prev;
+        return prev.map((c) =>
           c.id === categoryId
             ? { ...c, ...params, name: params.name.trim(), updatedAt: new Date() }
             : c,
-        ),
-      );
-      void (async () => {
-        await ensureParentProfileExists(activeUid);
-        await withTimeout(updateCustomCategory(activeUid, categoryId, params), 5000).catch(
-          async () => {
-            await withTimeout(createCustomCategory(activeUid, params, categoryId), 5000).catch(
-              () => {},
-            );
-          },
         );
-      })();
+      });
+
+      try {
+        await ensureParentProfileExists(activeUid);
+        await withTimeout(updateCustomCategory(activeUid, categoryId, params), 8000);
+        inFlightCategoryIdsRef.current.delete(categoryId);
+        setError(null);
+      } catch (err) {
+        inFlightCategoryIdsRef.current.delete(categoryId);
+        setCustomCategories(previousSnapshot);
+        const message = extractFirestoreMessage(err);
+        setError(message);
+        throw new Error(message);
+      }
     },
     [ensureParentProfileExists, role, targetUserId, user],
   );
@@ -649,14 +712,29 @@ export function DataProvider({ children }: { children: ReactNode }) {
         throw new Error('Only the Administrator can delete categories.');
       }
       const activeUid = targetUserId || 'managed-personal-user';
-      deletedCategoryIdsRef.current.add(categoryId);
-      setCustomCategories((prev) => prev.filter((c) => c.id !== categoryId));
-      void withTimeout(deleteCustomCategory(activeUid, categoryId), 5000).catch(() => {});
+      let previousSnapshot: CustomCategory[] = [];
+      inFlightDeletedCategoryIdsRef.current.add(categoryId);
+      setCustomCategories((prev) => {
+        previousSnapshot = prev;
+        return prev.filter((c) => c.id !== categoryId);
+      });
+
+      try {
+        await withTimeout(deleteCustomCategory(activeUid, categoryId), 8000);
+        inFlightDeletedCategoryIdsRef.current.delete(categoryId);
+        setError(null);
+      } catch (err) {
+        inFlightDeletedCategoryIdsRef.current.delete(categoryId);
+        setCustomCategories(previousSnapshot);
+        const message = extractFirestoreMessage(err);
+        setError(message);
+        throw new Error(message);
+      }
     },
     [role, targetUserId, user],
   );
 
-  // Instant optimistic Reflection save (Admin only)
+  // Real Firestore-backed Reflection save (Admin only)
   const saveReflection = useCallback(
     async (params: {
       reflectionDate: string;
@@ -669,7 +747,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
         throw new Error('Only the Administrator can update daily notes.');
       }
       const activeUid = targetUserId || 'managed-personal-user';
-      const localRef: DailyReflection = {
+      let previousSnapshot: DailyReflection[] = [];
+      const optimisticRef: DailyReflection = {
         id: params.reflectionDate,
         userId: activeUid,
         reflectionDate: params.reflectionDate,
@@ -682,17 +761,24 @@ export function DataProvider({ children }: { children: ReactNode }) {
       };
 
       setReflections((prev) => {
-        const filtered = prev.filter((r) => r.reflectionDate !== localRef.reflectionDate);
-        return [localRef, ...filtered].sort((a, b) =>
+        previousSnapshot = prev;
+        const filtered = prev.filter((r) => r.reflectionDate !== optimisticRef.reflectionDate);
+        return [optimisticRef, ...filtered].sort((a, b) =>
           b.reflectionDate.localeCompare(a.reflectionDate),
         );
       });
 
-      void (async () => {
+      try {
         await ensureParentProfileExists(activeUid);
-        await withTimeout(saveDailyReflection(activeUid, params), 5000).catch(() => {});
-      })();
-      return localRef;
+        const saved = await withTimeout(saveDailyReflection(activeUid, params), 8000);
+        setError(null);
+        return saved;
+      } catch (err) {
+        setReflections(previousSnapshot);
+        const message = extractFirestoreMessage(err);
+        setError(message);
+        throw new Error(message);
+      }
     },
     [ensureParentProfileExists, role, targetUserId, user],
   );
@@ -704,6 +790,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       if (role !== 'admin' || !user) {
         throw new Error('Administrator access required.');
       }
+      const previousSettings = adminSettings;
       const nextSettings: AdminSettings = {
         id: 'default',
         ...settings,
@@ -712,27 +799,36 @@ export function DataProvider({ children }: { children: ReactNode }) {
       };
       setAdminSettings(nextSettings);
 
-      void withTimeout(
-        saveAdminSettings(user.uid, {
-          ...settings,
-          defaultReportTimezone: settings.defaultReportTimezone || getBrowserTimezone(),
-        }),
-        5000,
-      ).catch(() => {});
-
-      if (targetUserId) {
-        void withTimeout(
-          adminUpdateUserGreetingBoundaries(targetUserId, {
-            morningStartHour: settings.morningStartHour,
-            afternoonStartHour: settings.afternoonStartHour,
-            eveningStartHour: settings.eveningStartHour,
-            nightStartHour: settings.nightStartHour,
+      try {
+        await withTimeout(
+          saveAdminSettings(user.uid, {
+            ...settings,
+            defaultReportTimezone: settings.defaultReportTimezone || getBrowserTimezone(),
           }),
-          5000,
-        ).catch(() => {});
+          8000,
+        );
+        if (targetUserId) {
+          await withTimeout(
+            adminUpdateUserGreetingBoundaries(targetUserId, {
+              morningStartHour: settings.morningStartHour,
+              afternoonStartHour: settings.afternoonStartHour,
+              eveningStartHour: settings.eveningStartHour,
+              nightStartHour: settings.nightStartHour,
+            }),
+            8000,
+          ).catch(() => {
+            // Non-blocking if target user doc is still pending setup
+          });
+        }
+        setError(null);
+      } catch (err) {
+        setAdminSettings(previousSettings);
+        const message = extractFirestoreMessage(err);
+        setError(message);
+        throw new Error(message);
       }
     },
-    [role, targetUserId, user],
+    [adminSettings, role, targetUserId, user],
   );
 
   const allCategories: CategoryDefinition[] = useMemo(() => {

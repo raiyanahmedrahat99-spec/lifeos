@@ -1,5 +1,5 @@
 import { initializeApp, getApps, getApp, type FirebaseApp } from 'firebase/app';
-import { getAuth, inMemoryPersistence, setPersistence, type Auth } from 'firebase/auth';
+import { getAuth, browserLocalPersistence, setPersistence, type Auth } from 'firebase/auth';
 import { getAnalytics, isSupported, type Analytics } from 'firebase/analytics';
 import {
   getFirestore,
@@ -85,18 +85,18 @@ let analyticsInstance: Analytics | null = null;
 if (isFirebaseConfigured) {
   appInstance = getApps().length > 0 ? getApp() : initializeApp(resolvedConfig);
   authInstance = getAuth(appInstance);
-  setPersistence(authInstance, inMemoryPersistence).catch(() => {
-    // Ignore persistence fallback errors
+  setPersistence(authInstance, browserLocalPersistence).catch(() => {
+    // Ignore persistence fallback errors in restricted browser contexts
   });
   try {
     dbInstance = resolvedConfig.firestoreDatabaseId
       ? initializeFirestore(
           appInstance,
-          { experimentalForceLongPolling: true, ignoreUndefinedProperties: true },
+          { experimentalAutoDetectLongPolling: true, ignoreUndefinedProperties: true },
           resolvedConfig.firestoreDatabaseId,
         )
       : initializeFirestore(appInstance, {
-          experimentalForceLongPolling: true,
+          experimentalAutoDetectLongPolling: true,
           ignoreUndefinedProperties: true,
         });
   } catch {

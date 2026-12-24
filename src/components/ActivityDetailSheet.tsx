@@ -6,6 +6,7 @@ import { BottomSheet } from './BottomSheet';
 import { CategoryIcon } from './CategoryIcon';
 import { ActivityForm } from './ActivityForm';
 import { ConfirmDialog } from './ConfirmDialog';
+import { useToast } from '../contexts/ToastContext';
 
 interface ActivityDetailSheetProps {
   activity: ActivityRecord | null;
@@ -29,6 +30,7 @@ export function ActivityDetailSheet({
   const [editing, setEditing] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const { showToast } = useToast();
 
   const cat = activity ? categories.find((c) => c.id === activity.categoryId) : null;
 
@@ -44,6 +46,9 @@ export function ActivityDetailSheet({
     try {
       await onDelete(activity.id);
       handleClose();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not delete activity.', 'error');
+      setConfirmOpen(false);
     } finally {
       setDeleting(false);
     }
