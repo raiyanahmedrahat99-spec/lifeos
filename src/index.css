@@ -1,0 +1,138 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-sans: "Manrope", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+:root {
+  --bg-shell-outer: #04070E;
+  --bg-primary: #080D18;
+  --bg-secondary: #101827;
+  --bg-card: #131E30;
+  --bg-elevated: #19263A;
+  --accent-primary: #4D8DFF;
+  --accent-primary-soft: rgba(77, 141, 255, 0.14);
+  --accent-secondary: #57D6E8;
+  --accent-secondary-soft: rgba(87, 214, 232, 0.14);
+  --text-primary: #F4F7FC;
+  --text-secondary: #9AA8BC;
+  --text-muted: #76879E;
+  --border-subtle: rgba(255, 255, 255, 0.07);
+  --border-strong: rgba(255, 255, 255, 0.14);
+  --status-success: #4BB587;
+  --status-success-soft: rgba(75, 181, 135, 0.14);
+  --status-warning: #E0A458;
+  --status-warning-soft: rgba(224, 164, 88, 0.14);
+  --status-danger: #E06C75;
+  --status-danger-soft: rgba(224, 108, 117, 0.14);
+  --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 14px 34px rgba(2, 6, 16, 0.42);
+  --nav-bg: rgba(11, 18, 31, 0.9);
+  --ring-track: rgba(255, 255, 255, 0.08);
+  color-scheme: dark;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background-color: var(--bg-shell-outer);
+    color: var(--text-primary);
+    -webkit-tap-highlight-color: transparent;
+    overflow-x: hidden;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100dvh;
+    background-color: var(--bg-shell-outer);
+    color: var(--text-primary);
+    letter-spacing: 0.006em;
+    overflow-x: hidden;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  h1, h2, h3, h4 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.app-surface-card {
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-card);
+}
+
+.app-surface-elevated {
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+}
+
+.hero-3d-card {
+  background:
+    radial-gradient(120% 100% at 88% 8%, rgba(87, 214, 232, 0.16) 0%, rgba(77, 141, 255, 0.07) 38%, rgba(19, 30, 48, 0) 70%),
+    linear-gradient(160deg, #17243A 0%, #10192A 58%, #0C1423 100%);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.09) inset,
+    0 -1px 0 rgba(0, 0, 0, 0.35) inset,
+    0 22px 46px rgba(2, 6, 16, 0.56);
+  transform: perspective(900px) translateZ(0);
+}
+
+.hero-3d-orb {
+  box-shadow:
+    0 12px 26px rgba(2, 6, 16, 0.5),
+    0 1px 0 rgba(255, 255, 255, 0.25) inset,
+    0 -4px 10px rgba(8, 13, 24, 0.4) inset;
+}
+
+.app-input {
+  background-color: var(--bg-secondary);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  transition: border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease;
+}
+
+.app-input::placeholder {
+  color: var(--text-muted);
+}
+
+.app-input:focus {
+  outline: none;
+  background-color: #131E30;
+  border-color: var(--accent-primary);
+  box-shadow: 0 0 0 3px var(--accent-primary-soft);
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

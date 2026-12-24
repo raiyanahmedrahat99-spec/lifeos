@@ -1,0 +1,6 @@
+{
+  "name": "OTHOII Life",
+  "description": "Private mobile-first personal life tracking and activity intelligence platform for OTHOII.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

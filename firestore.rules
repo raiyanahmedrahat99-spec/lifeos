@@ -1,0 +1,399 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------------------------------------------------------
+    // Global Hardened Primitives
+    // ---------------------------------------------------------
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidDateId(dateId) {
+      return dateId is string && dateId.size() == 10 && dateId.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isValidTimeStr(t) {
+      return t is string && t.size() == 5 && t.matches('^([01]\\d|2[0-3]):[0-5]\\d$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isPersonalUserEmail() {
+      return isVerified() && request.auth.token.email == 'gfreecity61@gmail.com';
+    }
+
+    function isTargetPersonalUserByEmail(userId) {
+      return isPersonalUserEmail()
+        && exists(/databases/$(database)/documents/users/$(userId))
+        && get(/databases/$(database)/documents/users/$(userId)).data.email == 'gfreecity61@gmail.com';
+    }
+
+    function isBootstrappedAdminEmail() {
+      return isVerified() && request.auth.token.email == 'raiyanahmedrahat99@gmail.com';
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        isBootstrappedAdminEmail() ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidPhotoUrl(url) {
+      return url is string && url.size() <= 500 && url.matches('^$|^https://.+');
+    }
+
+    function isValidHour(h) {
+      return h is number && h >= 0 && h <= 23;
+    }
+
+    function parentUserExists(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId));
+    }
+
+    // ---------------------------------------------------------
+    // Validation Blueprints
+    // ---------------------------------------------------------
+    function isValidUserProfile(data, pathUserId) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'email', 'role', 'accountStatus',
+          'timezone', 'themePreference', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'email', 'role', 'accountStatus',
+          'timezone', 'themePreference', 'photoUrl',
+          'morningStartHour', 'afternoonStartHour', 'eveningStartHour', 'nightStartHour',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid) && data.uid == pathUserId
+        && data.displayName is string && data.displayName.size() <= 60
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.role in ['user', 'admin']
+        && data.accountStatus in ['active', 'inactive']
+        && data.timezone is string && data.timezone.size() >= 1 && data.timezone.size() <= 80
+        && data.themePreference in ['dark', 'light']
+        && (!('photoUrl' in data) || isValidPhotoUrl(data.photoUrl))
+        && (!('morningStartHour' in data) || isValidHour(data.morningStartHour))
+        && (!('afternoonStartHour' in data) || isValidHour(data.afternoonStartHour))
+        && (!('eveningStartHour' in data) || isValidHour(data.eveningStartHour))
+        && (!('nightStartHour' in data) || isValidHour(data.nightStartHour))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidActivity(data, pathUserId, pathActivityId) {
+      return data.keys().hasAll([
+          'id', 'userId', 'title', 'categoryId', 'categoryName',
+          'activityDate', 'startTime', 'endTime', 'durationMinutes',
+          'crossesMidnight', 'status', 'timezone', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'userId', 'title', 'categoryId', 'categoryName',
+          'subcategoryId', 'subcategoryName', 'appName',
+          'activityDate', 'startTime', 'endTime', 'durationMinutes',
+          'crossesMidnight', 'status', 'notes', 'timezone', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id) && data.id == pathActivityId
+        && isValidId(data.userId) && data.userId == pathUserId
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && isValidId(data.categoryId) && data.categoryId.size() <= 80
+        && data.categoryName is string && data.categoryName.size() >= 1 && data.categoryName.size() <= 60
+        && (!('subcategoryId' in data) || (data.subcategoryId is string && data.subcategoryId.size() <= 80 && data.subcategoryId.matches('^$|^[a-zA-Z0-9_\\-]+$')))
+        && (!('subcategoryName' in data) || (data.subcategoryName is string && data.subcategoryName.size() <= 60))
+        && (!('appName' in data) || (data.appName is string && data.appName.size() <= 40))
+        && isValidDateId(data.activityDate)
+        && isValidTimeStr(data.startTime)
+        && isValidTimeStr(data.endTime)
+        && data.durationMinutes is number && data.durationMinutes >= 1 && data.durationMinutes <= 1440
+        && data.crossesMidnight is bool
+        && data.status in ['Completed', 'Planned', 'Skipped']
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000))
+        && data.timezone is string && data.timezone.size() >= 1 && data.timezone.size() <= 80
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCategory(data, pathUserId, pathCategoryId) {
+      return data.keys().hasAll([
+          'id', 'userId', 'name', 'iconKey', 'colorHex',
+          'isDefault', 'subcategories', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'userId', 'name', 'iconKey', 'colorHex',
+          'isDefault', 'subcategories', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id) && data.id == pathCategoryId
+        && isValidId(data.userId) && data.userId == pathUserId
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 60
+        && data.iconKey is string && data.iconKey.size() >= 1 && data.iconKey.size() <= 40 && data.iconKey.matches('^[a-z0-9_\\-]+$')
+        && data.colorHex is string && data.colorHex.size() == 7 && data.colorHex.matches('^#[0-9a-fA-F]{6}$')
+        && data.isDefault is bool
+        && data.subcategories is list && data.subcategories.size() <= 25
+        && (data.subcategories.size() == 0 || (data.subcategories[0] is string && data.subcategories[0].size() >= 1 && data.subcategories[0].size() <= 50))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReflection(data, pathUserId, pathDateId) {
+      return data.keys().hasAll([
+          'id', 'userId', 'reflectionDate', 'wentWell', 'toImprove',
+          'personalNotes', 'timezone', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'userId', 'reflectionDate', 'wentWell', 'toImprove',
+          'personalNotes', 'timezone', 'createdAt', 'updatedAt'
+        ])
+        && isValidDateId(data.id) && data.id == pathDateId
+        && isValidId(data.userId) && data.userId == pathUserId
+        && isValidDateId(data.reflectionDate) && data.reflectionDate == pathDateId
+        && data.wentWell is string && data.wentWell.size() <= 1000
+        && data.toImprove is string && data.toImprove.size() <= 1000
+        && data.personalNotes is string && data.personalNotes.size() <= 1000
+        && data.timezone is string && data.timezone.size() >= 1 && data.timezone.size() <= 80
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminSettings(data, settingId) {
+      return data.keys().hasAll([
+          'id', 'morningStartHour', 'afternoonStartHour', 'eveningStartHour',
+          'nightStartHour', 'defaultReportTimezone', 'updatedBy', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'morningStartHour', 'afternoonStartHour', 'eveningStartHour',
+          'nightStartHour', 'defaultReportTimezone', 'primaryUserUid', 'updatedBy', 'updatedAt'
+        ])
+        && isValidId(data.id) && data.id == settingId && data.id.size() <= 64
+        && isValidHour(data.morningStartHour)
+        && isValidHour(data.afternoonStartHour)
+        && isValidHour(data.eveningStartHour)
+        && isValidHour(data.nightStartHour)
+        && data.defaultReportTimezone is string && data.defaultReportTimezone.size() >= 1 && data.defaultReportTimezone.size() <= 80
+        && (!('primaryUserUid' in data) || (data.primaryUserUid is string && data.primaryUserUid.size() <= 128 && data.primaryUserUid.matches('^$|^[a-zA-Z0-9_\\-]+$')))
+        && isValidId(data.updatedBy) && data.updatedBy == request.auth.uid
+        && data.updatedAt is timestamp;
+    }
+
+    // ---------------------------------------------------------
+    // Trusted Administrator Markers (read-only from client)
+    // ---------------------------------------------------------
+    match /admins/{adminUid} {
+      allow get: if isSignedIn() && isValidId(adminUid) && (isOwner(adminUid) || isAdmin());
+      allow list: if false;
+      allow create, update, delete: if false;
+    }
+
+    // ---------------------------------------------------------
+    // One-Time Account Setup Lock (non-PII, write-once)
+    // Once a role creates/signs in once, setup is locked forever
+    // across all devices. Only password reset remains available.
+    // ---------------------------------------------------------
+    match /setupStatus/{roleKey} {
+      allow get: if roleKey in ['user', 'admin'];
+      allow list: if false;
+      allow create: if isSignedIn()
+        && roleKey in ['user', 'admin']
+        && (
+          (roleKey == 'user' && request.auth.token.email == 'gfreecity61@gmail.com') ||
+          (roleKey == 'admin' && request.auth.token.email == 'raiyanahmedrahat99@gmail.com')
+        )
+        && incoming().keys().hasAll(['locked', 'lockedAt'])
+        && incoming().keys().hasOnly(['locked', 'lockedAt'])
+        && incoming().locked == true
+        && incoming().lockedAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // ---------------------------------------------------------
+    // User Profiles
+    // - Personal User (gfreecity61@gmail.com): can read & update own displayName/timezone
+    // - Administrator (raiyanahmedrahat99@gmail.com): read/write/manage
+    // ---------------------------------------------------------
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isTargetPersonalUserByEmail(userId) || isAdmin());
+      allow list: if isSignedIn() && (existing().uid == request.auth.uid || isAdmin());
+      allow create: if isSignedIn()
+        && isVerified()
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (isOwner(userId) && incoming().role == 'user') ||
+          isAdmin()
+        );
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'timezone', 'themePreference', 'photoUrl', 'accountStatus',
+              'morningStartHour', 'afternoonStartHour', 'eveningStartHour', 'nightStartHour',
+              'updatedAt'
+            ])
+          ) || (
+            isOwner(userId)
+            && incoming().role == existing().role
+            && incoming().email == existing().email
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'timezone', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if false;
+
+      // ---------------------------------------------------------
+      // Activities Subcollection
+      // - Personal User: FULL CREATE / READ / UPDATE / DELETE on own activities
+      // - Administrator: FULL READ / CREATE / UPDATE / DELETE (monitoring & management)
+      // ---------------------------------------------------------
+      match /activities/{activityId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(activityId)
+          && (isOwner(userId) || isTargetPersonalUserByEmail(userId) || isAdmin());
+        allow list: if isSignedIn()
+          && (isOwner(userId) || isTargetPersonalUserByEmail(userId) || isAdmin());
+        allow create: if isSignedIn()
+          && (isAdmin() || (isOwner(userId) && isVerified()))
+          && isValidId(userId)
+          && isValidId(activityId)
+          && isValidActivity(incoming(), userId, activityId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+        allow update: if isSignedIn()
+          && (isAdmin() || (isOwner(userId) && isVerified()))
+          && isValidId(userId)
+          && isValidId(activityId)
+          && isValidActivity(incoming(), userId, activityId)
+          && incoming().userId == existing().userId
+          && incoming().id == existing().id
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'categoryId', 'categoryName', 'subcategoryId', 'subcategoryName',
+            'appName', 'activityDate', 'startTime', 'endTime', 'durationMinutes',
+            'crossesMidnight', 'status', 'notes', 'timezone', 'updatedAt'
+          ]);
+        allow delete: if isSignedIn()
+          && (isAdmin() || (isOwner(userId) && isVerified()))
+          && isValidId(userId)
+          && isValidId(activityId);
+      }
+
+      // ---------------------------------------------------------
+      // Custom Categories Subcollection
+      // - Personal User: READ-ONLY (sees categories managed by Admin)
+      // - Administrator: FULL CREATE / READ / UPDATE / DELETE
+      // ---------------------------------------------------------
+      match /categories/{categoryId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(categoryId)
+          && (isOwner(userId) || isPersonalUserEmail() || isAdmin());
+        allow list: if isSignedIn()
+          && (isOwner(userId) || isPersonalUserEmail() || isAdmin());
+        allow create: if isAdmin()
+          && isValidId(userId)
+          && isValidId(categoryId)
+          && isValidCategory(incoming(), userId, categoryId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+        allow update: if isAdmin()
+          && isValidId(userId)
+          && isValidId(categoryId)
+          && isValidCategory(incoming(), userId, categoryId)
+          && incoming().userId == existing().userId
+          && incoming().id == existing().id
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'iconKey', 'colorHex', 'subcategories', 'updatedAt'
+          ]);
+        allow delete: if isAdmin() && isValidId(userId) && isValidId(categoryId) && existing().isDefault == false;
+      }
+
+      // ---------------------------------------------------------
+      // Daily Reflections Subcollection
+      // - Personal User: READ-ONLY
+      // - Administrator: FULL CREATE / READ / UPDATE / DELETE
+      // ---------------------------------------------------------
+      match /reflections/{dateId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidDateId(dateId)
+          && (isOwner(userId) || isTargetPersonalUserByEmail(userId) || isAdmin());
+        allow list: if isSignedIn()
+          && (isOwner(userId) || isTargetPersonalUserByEmail(userId) || isAdmin());
+        allow create: if isAdmin()
+          && isValidId(userId)
+          && isValidDateId(dateId)
+          && isValidReflection(incoming(), userId, dateId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+        allow update: if isAdmin()
+          && isValidId(userId)
+          && isValidDateId(dateId)
+          && isValidReflection(incoming(), userId, dateId)
+          && incoming().userId == existing().userId
+          && incoming().id == existing().id
+          && incoming().reflectionDate == existing().reflectionDate
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'wentWell', 'toImprove', 'personalNotes', 'timezone', 'updatedAt'
+          ]);
+        allow delete: if isAdmin() && isValidId(userId) && isValidDateId(dateId);
+      }
+    }
+
+    // ---------------------------------------------------------
+    // Private Administrator Settings
+    // ---------------------------------------------------------
+    match /adminSettings/{settingId} {
+      allow get: if isAdmin() && isValidId(settingId);
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidId(settingId)
+        && isValidAdminSettings(incoming(), settingId)
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(settingId)
+        && isValidAdminSettings(incoming(), settingId)
+        && incoming().id == existing().id
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'morningStartHour', 'afternoonStartHour', 'eveningStartHour',
+          'nightStartHour', 'defaultReportTimezone', 'primaryUserUid',
+          'updatedBy', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+  }
+}
