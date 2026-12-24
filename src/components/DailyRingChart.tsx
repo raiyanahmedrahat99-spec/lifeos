@@ -1,6 +1,7 @@
 import { motion } from 'framer-motion';
 import type { CategoryBreakdownItem } from '../types';
 import { MINUTES_PER_DAY, formatDuration } from '../utils/timeUtils';
+import { AnimatedNumber } from './AnimatedNumber';
 
 interface DailyRingChartProps {
   recordedMinutes: number;
@@ -10,6 +11,8 @@ interface DailyRingChartProps {
   size?: number;
   strokeWidth?: number;
 }
+
+const EASE_OUT_EXPO = [0.22, 1, 0.36, 1] as const;
 
 export function DailyRingChart({
   recordedMinutes,
@@ -45,13 +48,16 @@ export function DailyRingChart({
       className="relative inline-flex items-center justify-center"
       style={{ width: size, height: size }}
     >
-      {/* Subtle 3D halo behind the ring */}
-      <div
+      {/* Breathing ambient glow halo behind the ring */}
+      <motion.div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-4 rounded-full opacity-45"
+        initial={{ opacity: 0, scale: 0.85 }}
+        animate={{ opacity: [0.35, 0.62, 0.35], scale: [0.96, 1.04, 0.96] }}
+        transition={{ duration: 4.2, repeat: Infinity, ease: 'easeInOut' }}
+        className="pointer-events-none absolute inset-2 rounded-full"
         style={{
           background:
-            'radial-gradient(circle, rgba(77, 141, 255, 0.14) 0%, rgba(87, 214, 232, 0.05) 55%, rgba(0, 0, 0, 0) 75%)',
+            'radial-gradient(circle, rgba(77, 141, 255, 0.2) 0%, rgba(87, 214, 232, 0.08) 52%, rgba(0, 0, 0, 0) 74%)',
         }}
       />
 
@@ -59,10 +65,11 @@ export function DailyRingChart({
         width={size}
         height={size}
         viewBox={`0 0 ${size} ${size}`}
-        className="-rotate-90 relative"
+        className="-rotate-90 relative overflow-visible"
         role="img"
         aria-label={`Daily 24-hour recording ring: ${formatDuration(recordedMinutes)} recorded, ${formatDuration(unrecordedMinutes)} not recorded`}
       >
+        {/* Recessed track */}
         <circle
           cx={center}
           cy={center}
@@ -72,7 +79,8 @@ export function DailyRingChart({
           strokeWidth={strokeWidth}
         />
 
-        {segments.map((seg) => (
+        {/* Animated glowing segments sweeping smoothly from 0 */}
+        {segments.map((seg, idx) => (
           <motion.circle
             key={seg.id}
             cx={center}
@@ -82,9 +90,24 @@ export function DailyRingChart({
             stroke={seg.color}
             strokeWidth={strokeWidth}
             strokeLinecap="round"
-            initial={{ strokeDasharray: `0 ${circumference}`, strokeDashoffset: seg.offset, opacity: 0.4 }}
-            animate={{ strokeDasharray: `${seg.length} ${circumference}`, strokeDashoffset: seg.offset, opacity: 1 }}
-            transition={{ duration: 0.55, ease: [0.16, 1, 0.3, 1] }}
+            initial={{
+              strokeDasharray: `0 ${circumference}`,
+              strokeDashoffset: seg.offset,
+              opacity: 0.3,
+            }}
+            animate={{
+              strokeDasharray: `${seg.length} ${circumference}`,
+              strokeDashoffset: seg.offset,
+              opacity: 1,
+            }}
+            transition={{
+              duration: 0.95,
+              delay: 0.08 + idx * 0.07,
+              ease: EASE_OUT_EXPO,
+            }}
+            style={{
+              filter: `drop-shadow(0 0 6px ${seg.color}66)`,
+            }}
           />
         ))}
       </svg>
@@ -94,10 +117,18 @@ export function DailyRingChart({
           Completed
         </span>
         <span className="font-display text-[23px] font-bold tracking-tight text-[var(--text-primary)] tabular-nums leading-tight mt-0.5">
-          {formatDuration(recordedMinutes)}
+          <AnimatedNumber
+            value={recordedMinutes}
+            durationMs={850}
+            formatter={(v) => formatDuration(v)}
+          />
         </span>
         <span className="text-[11.5px] font-mono text-[var(--accent-secondary)] tabular-nums mt-0.5">
-          {coveragePercent.toFixed(1)}% of 24h
+          <AnimatedNumber
+            value={coveragePercent}
+            durationMs={900}
+            formatter={(v) => `${v.toFixed(1)}% of 24h`}
+          />
         </span>
       </div>
     </div>

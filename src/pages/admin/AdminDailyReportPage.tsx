@@ -21,6 +21,7 @@ import { AdminBottomNav } from '../../layouts/AdminBottomNav';
 import { ActivityTimeline } from '../../components/ActivityTimeline';
 import { ActivityDetailSheet } from '../../components/ActivityDetailSheet';
 import { EmptyState } from '../../components/States';
+import { AnimatedProgressBar } from '../../components/AnimatedProgressBar';
 
 import { LIMITS, validateReflectionFields } from '../../utils/validation';
 
@@ -174,6 +175,19 @@ export function AdminDailyReportPage({
               </p>
               <p className="text-[11px] text-[var(--text-muted)]">Coverage</p>
             </div>
+          </div>
+
+          <div className="mt-3">
+            <AnimatedProgressBar
+              key={selectedDate}
+              value={metrics.coveragePercent}
+              gradient="linear-gradient(90deg, #4D8DFF 0%, #57D6E8 100%)"
+              height="md"
+              delay={0.08}
+              duration={0.95}
+              showTip
+              ariaLabel="Daily coverage progress"
+            />
           </div>
 
           <div className="mt-3 pt-3 border-t border-[var(--border-subtle)] flex items-center justify-between text-[12px] text-[var(--text-secondary)] tabular-nums">

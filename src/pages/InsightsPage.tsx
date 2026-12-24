@@ -21,6 +21,7 @@ import type { AppRoute } from '../types';
 import { MobileShell } from '../layouts/MobileShell';
 import { UserBottomNav } from '../layouts/UserBottomNav';
 import { EmptyState } from '../components/States';
+import { AnimatedProgressBar } from '../components/AnimatedProgressBar';
 
 interface InsightsPageProps {
   currentRoute: AppRoute;
@@ -316,8 +317,8 @@ export function InsightsPage({
                 </p>
               ) : (
                 <div className="flex flex-col gap-3">
-                  {activeCategoryBreakdown.map((item) => (
-                    <div key={item.categoryId}>
+                  {activeCategoryBreakdown.map((item, idx) => (
+                    <div key={`${range}-${item.categoryId}`}>
                       <div className="flex items-center justify-between text-[13px] mb-1">
                         <span className="font-medium text-[var(--text-primary)] truncate pr-2">
                           {item.categoryName}
@@ -326,15 +327,15 @@ export function InsightsPage({
                           {formatDuration(item.minutes)} · {item.percentageOfRecorded.toFixed(1)}%
                         </span>
                       </div>
-                      <div className="h-2 rounded-full bg-[var(--ring-track)] overflow-hidden">
-                        <div
-                          className="h-full rounded-full"
-                          style={{
-                            width: `${Math.max(item.percentageOfRecorded, 2)}%`,
-                            backgroundColor: item.colorHex,
-                          }}
-                        />
-                      </div>
+                      <AnimatedProgressBar
+                        value={item.percentageOfRecorded}
+                        color={item.colorHex}
+                        height="sm"
+                        delay={0.08 + idx * 0.06}
+                        duration={0.95}
+                        minVisiblePercent={2}
+                        ariaLabel={`${item.categoryName} distribution`}
+                      />
                     </div>
                   ))}
                 </div>

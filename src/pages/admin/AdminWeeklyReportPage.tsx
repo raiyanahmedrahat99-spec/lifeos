@@ -14,6 +14,7 @@ import {
 import type { AppRoute } from '../../types';
 import { MobileShell } from '../../layouts/MobileShell';
 import { AdminBottomNav } from '../../layouts/AdminBottomNav';
+import { AnimatedProgressBar } from '../../components/AnimatedProgressBar';
 
 interface AdminWeeklyReportPageProps {
   currentRoute: AppRoute;
@@ -86,6 +87,19 @@ export function AdminWeeklyReportPage({ currentRoute, onNavigate }: AdminWeeklyR
                 {weekly.weeklyCoveragePercent.toFixed(1)}%
               </p>
             </div>
+          </div>
+
+          <div className="pt-3">
+            <AnimatedProgressBar
+              key={weekly.startDate}
+              value={weekly.weeklyCoveragePercent}
+              gradient="linear-gradient(90deg, #4D8DFF 0%, #57D6E8 100%)"
+              height="md"
+              delay={0.08}
+              duration={0.95}
+              showTip
+              ariaLabel="Weekly coverage progress"
+            />
           </div>
 
           <div className="grid grid-cols-3 gap-2 pt-3 text-center">
@@ -188,8 +202,8 @@ export function AdminWeeklyReportPage({ currentRoute, onNavigate }: AdminWeeklyR
             </p>
           ) : (
             <div className="flex flex-col gap-2.5">
-              {weekly.categoryBreakdown.map((item) => (
-                <div key={item.categoryId}>
+              {weekly.categoryBreakdown.map((item, idx) => (
+                <div key={`${weekly.startDate}-${item.categoryId}`}>
                   <div className="flex items-center justify-between text-[13px] mb-1">
                     <span className="text-[var(--text-primary)] font-medium truncate pr-2">
                       {item.categoryName}
@@ -198,15 +212,15 @@ export function AdminWeeklyReportPage({ currentRoute, onNavigate }: AdminWeeklyR
                       {formatDuration(item.minutes)} · {item.percentageOfRecorded.toFixed(1)}%
                     </span>
                   </div>
-                  <div className="h-2 rounded-full bg-[var(--ring-track)] overflow-hidden">
-                    <div
-                      className="h-full rounded-full"
-                      style={{
-                        width: `${Math.max(item.percentageOfRecorded, 2)}%`,
-                        backgroundColor: item.colorHex,
-                      }}
-                    />
-                  </div>
+                  <AnimatedProgressBar
+                    value={item.percentageOfRecorded}
+                    color={item.colorHex}
+                    height="sm"
+                    delay={0.08 + idx * 0.06}
+                    duration={0.95}
+                    minVisiblePercent={2}
+                    ariaLabel={`${item.categoryName} weekly distribution`}
+                  />
                 </div>
               ))}
             </div>

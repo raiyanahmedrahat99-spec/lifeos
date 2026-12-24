@@ -20,11 +20,18 @@ import {
   getActivitiesForDate,
 } from '../../utils/activityCalculations';
 import { calculateDomainSummaries } from '../../utils/analyticsUtils';
-import { formatDuration, getTrailingWeekDates } from '../../utils/timeUtils';
+import {
+  MINUTES_PER_DAY,
+  formatDuration,
+  getLocalDateParts,
+  getTrailingWeekDates,
+} from '../../utils/timeUtils';
 import type { ActivityRecord, AppRoute } from '../../types';
 import { MobileShell } from '../../layouts/MobileShell';
 import { AdminBottomNav } from '../../layouts/AdminBottomNav';
 import { DailyRingChart } from '../../components/DailyRingChart';
+import { AnimatedNumber } from '../../components/AnimatedNumber';
+import { AnimatedProgressBar } from '../../components/AnimatedProgressBar';
 import { ActivityTimeline } from '../../components/ActivityTimeline';
 import { ActivityDetailSheet } from '../../components/ActivityDetailSheet';
 import { EmptyState, DashboardSkeleton } from '../../components/States';
@@ -56,6 +63,8 @@ export function AdminDashboardPage({
   const { showToast } = useToast();
 
   const clock = useLiveClock('Administrator', greetingBoundaries);
+  const localParts = getLocalDateParts(clock.now, clock.timeZone);
+  const elapsedDayPercent = ((localParts.hour * 60 + localParts.minute) / MINUTES_PER_DAY) * 100;
   const [selectedActivity, setSelectedActivity] = useState<ActivityRecord | null>(null);
 
   const todayActivities = useMemo(
@@ -185,18 +194,40 @@ export function AdminDashboardPage({
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3 pt-3 mt-2 border-t border-[var(--border-subtle)] text-center">
-                <div>
-                  <p className="font-mono text-[15px] font-semibold tabular-nums text-[var(--text-primary)]">
-                    {formatDuration(todayMetrics.recordedMinutes)}
-                  </p>
-                  <p className="text-[11px] text-[var(--text-muted)]">Recorded today</p>
+              <div className="mt-3 pt-3 border-t border-[var(--border-subtle)]">
+                <div className="flex items-center justify-between text-[11.5px] mb-1.5">
+                  <span className="text-[var(--text-secondary)]">Today&apos;s activity progress</span>
+                  <span className="font-mono font-semibold tabular-nums text-[var(--accent-secondary)]">
+                    <AnimatedNumber
+                      value={todayMetrics.coveragePercent}
+                      durationMs={850}
+                      formatter={(v) => `${v.toFixed(1)}%`}
+                    />
+                  </span>
                 </div>
-                <div>
-                  <p className="font-mono text-[15px] font-semibold tabular-nums text-[var(--text-secondary)]">
-                    {formatDuration(todayMetrics.unrecordedMinutes)}
-                  </p>
-                  <p className="text-[11px] text-[var(--text-muted)]">Not Recorded</p>
+                <AnimatedProgressBar
+                  value={todayMetrics.coveragePercent}
+                  gradient="linear-gradient(90deg, #4D8DFF 0%, #57D6E8 100%)"
+                  height="lg"
+                  delay={0.1}
+                  duration={1.05}
+                  markerPercent={elapsedDayPercent}
+                  showTip
+                  ariaLabel="Today's activity progress"
+                />
+                <div className="grid grid-cols-2 gap-3 pt-3 text-center">
+                  <div>
+                    <p className="font-mono text-[15px] font-semibold tabular-nums text-[var(--text-primary)]">
+                      {formatDuration(todayMetrics.recordedMinutes)}
+                    </p>
+                    <p className="text-[11px] text-[var(--text-muted)]">Recorded today</p>
+                  </div>
+                  <div>
+                    <p className="font-mono text-[15px] font-semibold tabular-nums text-[var(--text-secondary)]">
+                      {formatDuration(todayMetrics.unrecordedMinutes)}
+                    </p>
+                    <p className="text-[11px] text-[var(--text-muted)]">Not Recorded</p>
+                  </div>
                 </div>
               </div>
             </section>

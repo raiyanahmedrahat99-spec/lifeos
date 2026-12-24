@@ -27,6 +27,7 @@ import { MobileShell } from '../layouts/MobileShell';
 import { UserBottomNav } from '../layouts/UserBottomNav';
 import { ProfileAvatar } from '../components/ProfileAvatar';
 import { AnimatedNumber } from '../components/AnimatedNumber';
+import { AnimatedProgressBar } from '../components/AnimatedProgressBar';
 import { DailyRingChart } from '../components/DailyRingChart';
 import { ActivityTimeline } from '../components/ActivityTimeline';
 import { ActivityDetailSheet } from '../components/ActivityDetailSheet';
@@ -234,25 +235,23 @@ export function UserDashboardPage({
                     Today&apos;s activity progress
                   </span>
                   <span className="font-mono font-semibold tabular-nums text-[var(--accent-secondary)]">
-                    {todayMetrics.coveragePercent.toFixed(1)}%
+                    <AnimatedNumber
+                      value={todayMetrics.coveragePercent}
+                      durationMs={850}
+                      formatter={(v) => `${v.toFixed(1)}%`}
+                    />
                   </span>
                 </div>
-                <div className="relative h-3 w-full rounded-full bg-white/10 overflow-hidden">
-                  <motion.div
-                    className="h-full rounded-full"
-                    initial={{ width: 0 }}
-                    animate={{ width: `${Math.min(100, todayMetrics.coveragePercent)}%` }}
-                    transition={{ duration: 0.75, ease: [0.16, 1, 0.3, 1] }}
-                    style={{
-                      background: 'linear-gradient(90deg, #4D8DFF 0%, #57D6E8 100%)',
-                    }}
-                  />
-                  <div
-                    aria-hidden="true"
-                    className="absolute top-0 bottom-0 w-[2px] bg-white/80"
-                    style={{ left: `${Math.min(99.5, Math.max(0.5, elapsedDayPercent))}%` }}
-                  />
-                </div>
+                <AnimatedProgressBar
+                  value={todayMetrics.coveragePercent}
+                  gradient="linear-gradient(90deg, #4D8DFF 0%, #57D6E8 100%)"
+                  height="lg"
+                  delay={0.12}
+                  duration={1.05}
+                  markerPercent={elapsedDayPercent}
+                  showTip
+                  ariaLabel="Today's activity progress"
+                />
                 <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-[var(--text-muted)] mt-1.5">
                   <span>{formatDuration(todayMetrics.recordedMinutes)} done</span>
                   <span>{formatDuration(todayMetrics.unrecordedMinutes)} remaining</span>
@@ -349,15 +348,15 @@ export function UserDashboardPage({
                       {todayMetrics.completedCount} · {todayMetrics.totalActivities > 0 ? completedShare.toFixed(0) : 0}%
                     </span>
                   </div>
-                  <div className="h-2 rounded-full bg-[var(--ring-track)] overflow-hidden">
-                    <motion.div
-                      className="h-full rounded-full"
-                      initial={{ width: 0 }}
-                      animate={{ width: `${todayMetrics.totalActivities > 0 ? completedShare : 0}%` }}
-                      transition={{ duration: 0.65, delay: 0.1, ease: [0.16, 1, 0.3, 1] }}
-                      style={{ backgroundColor: 'var(--status-success)' }}
-                    />
-                  </div>
+                  <AnimatedProgressBar
+                    value={todayMetrics.totalActivities > 0 ? completedShare : 0}
+                    color="var(--status-success)"
+                    height="sm"
+                    delay={0.14}
+                    duration={0.9}
+                    showTip
+                    ariaLabel="Completed activities share"
+                  />
                 </div>
 
                 <div>
@@ -367,15 +366,15 @@ export function UserDashboardPage({
                       {todayMetrics.plannedCount} · {todayMetrics.totalActivities > 0 ? plannedShare.toFixed(0) : 0}%
                     </span>
                   </div>
-                  <div className="h-2 rounded-full bg-[var(--ring-track)] overflow-hidden">
-                    <motion.div
-                      className="h-full rounded-full"
-                      initial={{ width: 0 }}
-                      animate={{ width: `${todayMetrics.totalActivities > 0 ? plannedShare : 0}%` }}
-                      transition={{ duration: 0.65, delay: 0.16, ease: [0.16, 1, 0.3, 1] }}
-                      style={{ backgroundColor: 'var(--accent-primary)' }}
-                    />
-                  </div>
+                  <AnimatedProgressBar
+                    value={todayMetrics.totalActivities > 0 ? plannedShare : 0}
+                    color="var(--accent-primary)"
+                    height="sm"
+                    delay={0.22}
+                    duration={0.9}
+                    showTip
+                    ariaLabel="Planned activities share"
+                  />
                 </div>
 
                 <div>
@@ -385,15 +384,15 @@ export function UserDashboardPage({
                       {todayMetrics.skippedCount} · {todayMetrics.totalActivities > 0 ? skippedShare.toFixed(0) : 0}%
                     </span>
                   </div>
-                  <div className="h-2 rounded-full bg-[var(--ring-track)] overflow-hidden">
-                    <motion.div
-                      className="h-full rounded-full"
-                      initial={{ width: 0 }}
-                      animate={{ width: `${todayMetrics.totalActivities > 0 ? skippedShare : 0}%` }}
-                      transition={{ duration: 0.65, delay: 0.22, ease: [0.16, 1, 0.3, 1] }}
-                      style={{ backgroundColor: 'var(--status-warning)' }}
-                    />
-                  </div>
+                  <AnimatedProgressBar
+                    value={todayMetrics.totalActivities > 0 ? skippedShare : 0}
+                    color="var(--status-warning)"
+                    height="sm"
+                    delay={0.3}
+                    duration={0.9}
+                    showTip
+                    ariaLabel="Skipped activities share"
+                  />
                 </div>
               </div>
             </motion.section>
@@ -501,7 +500,7 @@ export function UserDashboardPage({
                 </p>
               ) : (
                 <div className="flex flex-col gap-3.5">
-                  {todayMetrics.categoryBreakdown.map((item) => (
+                  {todayMetrics.categoryBreakdown.map((item, idx) => (
                     <div key={item.categoryId} className="flex flex-col gap-1.5">
                       <div className="flex items-center gap-2.5">
                         <div
@@ -523,15 +522,15 @@ export function UserDashboardPage({
                           {formatDuration(item.minutes)}
                         </span>
                       </div>
-                      <div className="h-2 w-full rounded-full bg-[var(--ring-track)] overflow-hidden">
-                        <motion.div
-                          className="h-full rounded-full"
-                          initial={{ width: 0 }}
-                          animate={{ width: `${Math.max(item.percentageOfRecorded, 2)}%` }}
-                          transition={{ duration: 0.7, ease: [0.16, 1, 0.3, 1] }}
-                          style={{ backgroundColor: item.colorHex }}
-                        />
-                      </div>
+                      <AnimatedProgressBar
+                        value={item.percentageOfRecorded}
+                        color={item.colorHex}
+                        height="sm"
+                        delay={0.1 + idx * 0.06}
+                        duration={0.95}
+                        minVisiblePercent={2}
+                        ariaLabel={`${item.categoryName} share`}
+                      />
                     </div>
                   ))}
                 </div>
