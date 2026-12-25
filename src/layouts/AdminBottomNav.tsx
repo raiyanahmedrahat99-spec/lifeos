@@ -1,4 +1,4 @@
-import { CalendarDays, CalendarRange, LayoutDashboard, PieChart, Settings } from 'lucide-react';
+import { CalendarDays, CalendarRange, LayoutDashboard, Settings, Users } from 'lucide-react';
 import type { AppRoute } from '../types';
 
 interface AdminBottomNavProps {
@@ -8,9 +8,9 @@ interface AdminBottomNavProps {
 
 const ITEMS: Array<{ route: AppRoute; label: string; icon: typeof LayoutDashboard }> = [
   { route: '/admin/dashboard', label: 'Overview', icon: LayoutDashboard },
+  { route: '/admin/users', label: 'Users', icon: Users },
   { route: '/admin/reports/daily', label: 'Daily', icon: CalendarDays },
-  { route: '/admin/reports/weekly', label: 'Weekly', icon: CalendarRange },
-  { route: '/admin/analytics', label: 'Analytics', icon: PieChart },
+  { route: '/admin/reports/weekly', label: 'Reports', icon: CalendarRange },
   { route: '/admin/settings', label: 'Settings', icon: Settings },
 ];
 

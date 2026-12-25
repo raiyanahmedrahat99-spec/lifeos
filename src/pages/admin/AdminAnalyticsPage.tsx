@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
-import { BarChart3 } from 'lucide-react';
+import { BarChart3, Users } from 'lucide-react';
 import { useData } from '../../contexts/DataContext';
+import { getAccountRefId, getUserDisplayLabel } from '../../utils/userRefUtils';
 import { calculateWeeklyMetrics } from '../../utils/activityCalculations';
 import {
   calculateActivityFrequency,
@@ -13,8 +14,7 @@ import {
   getTodayDateString,
 } from '../../utils/timeUtils';
 import type { AppRoute } from '../../types';
-import { MobileShell } from '../../layouts/MobileShell';
-import { AdminBottomNav } from '../../layouts/AdminBottomNav';
+import { AdminShell } from '../../layouts/AdminShell';
 import { EmptyState } from '../../components/States';
 
 interface AdminAnalyticsPageProps {
@@ -47,32 +47,46 @@ export function AdminAnalyticsPage({ currentRoute, onNavigate }: AdminAnalyticsP
   }, [activities, dates]);
 
   return (
-    <MobileShell bottomNav={<AdminBottomNav currentRoute={currentRoute} onNavigate={onNavigate} />}>
-      <div className="pt-4 pb-6 flex flex-col gap-4">
-        <div>
-          <h1 className="font-display text-[22px] font-bold tracking-tight text-[var(--text-primary)]">
-            Analytics
-          </h1>
-          <p className="text-[12.5px] text-[var(--text-secondary)] mt-0.5">
-            {targetUserProfile?.displayName || 'Personal User'} · Historical patterns
-          </p>
-        </div>
-
-        <div className="grid grid-cols-3 gap-1 p-1 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-subtle)]">
-          {([7, 14, 30] as const).map((days) => (
+    <AdminShell currentRoute={currentRoute} onNavigate={onNavigate}>
+      <div className="pt-4 lg:pt-0 pb-6 flex flex-col gap-4 lg:gap-5">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <h1 className="font-display text-[22px] lg:text-[24px] font-bold tracking-tight text-[var(--text-primary)]">
+                Analytics
+              </h1>
+              <p className="text-[12.5px] text-[var(--text-secondary)] mt-0.5 truncate">
+                {targetUserProfile
+                  ? `${getUserDisplayLabel(targetUserProfile)} · ${getAccountRefId(targetUserProfile.uid)}`
+                  : 'Select a user from Users'}
+              </p>
+            </div>
             <button
-              key={days}
               type="button"
-              onClick={() => setWindowDays(days)}
-              className={`min-h-[40px] rounded-xl text-[13px] font-semibold transition-colors ${
-                windowDays === days
-                  ? 'bg-[var(--bg-card)] text-[var(--text-primary)] border border-[var(--border-subtle)]'
-                  : 'text-[var(--text-secondary)]'
-              }`}
+              onClick={() => onNavigate('/admin/users')}
+              className="lg:hidden min-h-[40px] px-3 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[var(--text-primary)] text-[12.5px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
             >
-              {days} days
+              <Users className="w-3.5 h-3.5 text-[var(--accent-secondary)]" />
+              Users
             </button>
-          ))}
+          </div>
+
+          <div className="grid grid-cols-3 gap-1 p-1 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-subtle)] lg:w-[280px] shrink-0">
+            {([7, 14, 30] as const).map((days) => (
+              <button
+                key={days}
+                type="button"
+                onClick={() => setWindowDays(days)}
+                className={`min-h-[40px] rounded-xl text-[13px] font-semibold transition-colors ${
+                  windowDays === days
+                    ? 'bg-[var(--bg-card)] text-[var(--text-primary)] border border-[var(--border-subtle)]'
+                    : 'text-[var(--text-secondary)]'
+                }`}
+              >
+                {days} days
+              </button>
+            ))}
+          </div>
         </div>
 
         {activities.length === 0 ? (
@@ -97,7 +111,7 @@ export function AdminAnalyticsPage({ currentRoute, onNavigate }: AdminAnalyticsP
               </p>
             </section>
 
-            <section className="grid grid-cols-2 gap-3">
+            <section className="grid grid-cols-2 lg:grid-cols-4 gap-3 lg:gap-4">
               <div className="app-surface-card rounded-2xl p-3.5">
                 <p className="text-[12px] text-[var(--text-muted)]">Screen time</p>
                 <p className="font-mono text-[18px] font-semibold tabular-nums text-[var(--text-primary)] mt-1">
@@ -128,47 +142,49 @@ export function AdminAnalyticsPage({ currentRoute, onNavigate }: AdminAnalyticsP
               </div>
             </section>
 
-            {domain.appBreakdown.length > 0 && (
-              <section className="app-surface-card rounded-3xl p-4">
-                <h2 className="text-[15px] font-semibold text-[var(--text-primary)] mb-2">
-                  Digital app records
-                </h2>
-                <div className="flex flex-col divide-y divide-[var(--border-subtle)]">
-                  {domain.appBreakdown.map((item) => (
-                    <div key={item.appName} className="py-2.5 flex items-center justify-between text-[13px]">
-                      <span className="text-[var(--text-primary)]">{item.appName}</span>
-                      <span className="font-mono tabular-nums text-[var(--text-secondary)]">
-                        {item.count}× · {formatDuration(item.minutes)}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </section>
-            )}
-
-            {frequency.length > 0 && (
-              <section className="app-surface-card rounded-3xl p-4">
-                <h2 className="text-[15px] font-semibold text-[var(--text-primary)] mb-2">
-                  Frequent activities
-                </h2>
-                <div className="flex flex-col divide-y divide-[var(--border-subtle)]">
-                  {frequency.map((item) => (
-                    <div key={`${item.title}-${item.categoryName}`} className="py-2.5 flex items-center justify-between gap-2 text-[13px]">
-                      <div className="min-w-0">
-                        <p className="font-medium text-[var(--text-primary)] truncate">{item.title}</p>
-                        <p className="text-[11.5px] text-[var(--text-muted)] truncate">{item.categoryName}</p>
+            <div className="flex flex-col gap-4 lg:grid lg:grid-cols-2 lg:gap-5 lg:items-start">
+              {domain.appBreakdown.length > 0 && (
+                <section className="app-surface-card rounded-3xl p-4 lg:p-5">
+                  <h2 className="text-[15px] font-semibold text-[var(--text-primary)] mb-2">
+                    Digital app records
+                  </h2>
+                  <div className="flex flex-col divide-y divide-[var(--border-subtle)]">
+                    {domain.appBreakdown.map((item) => (
+                      <div key={item.appName} className="py-2.5 flex items-center justify-between text-[13px]">
+                        <span className="text-[var(--text-primary)]">{item.appName}</span>
+                        <span className="font-mono tabular-nums text-[var(--text-secondary)]">
+                          {item.count}× · {formatDuration(item.minutes)}
+                        </span>
                       </div>
-                      <span className="font-mono tabular-nums text-[var(--text-secondary)] shrink-0">
-                        {item.count}× · {formatDuration(item.totalMinutes)}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </section>
-            )}
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              {frequency.length > 0 && (
+                <section className="app-surface-card rounded-3xl p-4 lg:p-5">
+                  <h2 className="text-[15px] font-semibold text-[var(--text-primary)] mb-2">
+                    Frequent activities
+                  </h2>
+                  <div className="flex flex-col divide-y divide-[var(--border-subtle)]">
+                    {frequency.map((item) => (
+                      <div key={`${item.title}-${item.categoryName}`} className="py-2.5 flex items-center justify-between gap-2 text-[13px]">
+                        <div className="min-w-0">
+                          <p className="font-medium text-[var(--text-primary)] truncate">{item.title}</p>
+                          <p className="text-[11.5px] text-[var(--text-muted)] truncate">{item.categoryName}</p>
+                        </div>
+                        <span className="font-mono tabular-nums text-[var(--text-secondary)] shrink-0">
+                          {item.count}× · {formatDuration(item.totalMinutes)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              )}
+            </div>
           </>
         )}
       </div>
-    </MobileShell>
+    </AdminShell>
   );
 }

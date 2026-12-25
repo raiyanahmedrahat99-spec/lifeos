@@ -7,6 +7,8 @@ import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { DataProvider, useData } from './contexts/DataContext';
 import { useRouter } from './hooks/useRouter';
 import { LoginPage } from './pages/LoginPage';
+import { VerifyEmailPage } from './pages/VerifyEmailPage';
+import { AdminLoginPage } from './pages/admin/AdminLoginPage';
 import { UserDashboardPage } from './pages/UserDashboardPage';
 import { UserActivityPage } from './pages/UserActivityPage';
 import { HistoryPage } from './pages/HistoryPage';
@@ -14,6 +16,7 @@ import { CalendarPage } from './pages/CalendarPage';
 import { InsightsPage } from './pages/InsightsPage';
 import { ProfilePage } from './pages/ProfilePage';
 import { AdminDashboardPage } from './pages/admin/AdminDashboardPage';
+import { AdminUsersPage } from './pages/admin/AdminUsersPage';
 import { AdminDailyReportPage } from './pages/admin/AdminDailyReportPage';
 import { AdminWeeklyReportPage } from './pages/admin/AdminWeeklyReportPage';
 import { AdminAnalyticsPage } from './pages/admin/AdminAnalyticsPage';
@@ -23,14 +26,13 @@ import { ActivityForm } from './components/ActivityForm';
 import { WelcomeIntro } from './components/WelcomeIntro';
 
 function AppRoutes() {
-  const { authReady, user, role } = useAuth();
+  const { authReady, user, role, emailVerified } = useAuth();
   const {
     allCategories,
     activities,
     addActivity,
     quickAddOpen,
     quickAddDate,
-    openQuickAdd,
     closeQuickAdd,
   } = useData();
   const { route, navigate } = useRouter();
@@ -38,12 +40,16 @@ function AppRoutes() {
   const [introDone, setIntroDone] = useState(false);
   const handleIntroComplete = useCallback(() => setIntroDone(true), []);
 
-  // Strict route protection
+  const isAdminLoginRoute = route === '/admin' || route === '/admin/login';
+
+  // Strict route protection separating public User app and Admin Panel
   useEffect(() => {
     if (!authReady) return;
 
     if (!role) {
-      if (route !== '/login') {
+      if (route.startsWith('/admin') && !isAdminLoginRoute) {
+        navigate('/admin/login', { replace: true });
+      } else if (!isAdminLoginRoute && route !== '/login') {
         navigate('/login', { replace: true });
       }
       return;
@@ -52,7 +58,7 @@ function AppRoutes() {
     const isAdminRoute = route.startsWith('/admin');
     const isUserRoute = route.startsWith('/user');
 
-    if (route === '/login') {
+    if (route === '/login' || isAdminLoginRoute) {
       navigate(role === 'admin' ? '/admin/dashboard' : '/user/dashboard', { replace: true });
       return;
     }
@@ -65,7 +71,7 @@ function AppRoutes() {
     if (role === 'admin' && isUserRoute) {
       navigate('/admin/dashboard', { replace: true });
     }
-  }, [authReady, user, role, route, navigate]);
+  }, [authReady, user, role, route, isAdminLoginRoute, navigate]);
 
   if (!authReady) {
     return (
@@ -78,7 +84,8 @@ function AppRoutes() {
     );
   }
 
-  if (!role && !introDone) {
+  // Skip public splash animation on dedicated Admin Panel login URL
+  if (!role && !isAdminLoginRoute && !introDone) {
     return (
       <AnimatePresence mode="wait">
         <WelcomeIntro onComplete={handleIntroComplete} />
@@ -86,21 +93,34 @@ function AppRoutes() {
     );
   }
 
+  // Mandatory email verification gate for all newly registered multi-user accounts
+  if (role === 'user' && !emailVerified) {
+    return <VerifyEmailPage onNavigate={navigate} />;
+  }
+
   const renderScreen = () => {
-    if (!role || route === '/login') {
-      return <LoginPage onNavigate={navigate} />;
+    if (!role) {
+      return isAdminLoginRoute ? (
+        <AdminLoginPage onNavigate={navigate} />
+      ) : (
+        <LoginPage onNavigate={navigate} />
+      );
+    }
+
+    if (route === '/login' || isAdminLoginRoute) {
+      return role === 'admin' ? (
+        <AdminLoginPage onNavigate={navigate} />
+      ) : (
+        <LoginPage onNavigate={navigate} />
+      );
     }
 
     if (role === 'admin') {
       switch (route) {
+        case '/admin/users':
+          return <AdminUsersPage currentRoute={route} onNavigate={navigate} />;
         case '/admin/reports/daily':
-          return (
-            <AdminDailyReportPage
-              currentRoute={route}
-              onNavigate={navigate}
-              onOpenQuickAdd={openQuickAdd}
-            />
-          );
+          return <AdminDailyReportPage currentRoute={route} onNavigate={navigate} />;
         case '/admin/reports/weekly':
           return <AdminWeeklyReportPage currentRoute={route} onNavigate={navigate} />;
         case '/admin/analytics':
@@ -109,13 +129,7 @@ function AppRoutes() {
           return <AdminSettingsPage currentRoute={route} onNavigate={navigate} />;
         case '/admin/dashboard':
         default:
-          return (
-            <AdminDashboardPage
-              currentRoute="/admin/dashboard"
-              onNavigate={navigate}
-              onOpenQuickAdd={openQuickAdd}
-            />
-          );
+          return <AdminDashboardPage currentRoute="/admin/dashboard" onNavigate={navigate} />;
       }
     }
 
@@ -180,17 +194,13 @@ function AppRoutes() {
         </motion.div>
       </AnimatePresence>
 
-      {/* Global Quick Add Bottom Sheet — Personal User & Administrator */}
-      {(role === 'user' || role === 'admin') && (
+      {/* Global Quick Add Bottom Sheet — Users only (Admin is review & control only) */}
+      {role === 'user' && (
         <BottomSheet
           open={quickAddOpen}
           onClose={closeQuickAdd}
-          title={role === 'admin' ? 'Add activity' : 'Log activity'}
-          subtitle={
-            role === 'admin'
-              ? 'Changes appear live on the Personal User view'
-              : 'Select a category and record your time'
-          }
+          title="Log activity"
+          subtitle="Select a category and record your time"
         >
           <ActivityForm
             categories={allCategories}

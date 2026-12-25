@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Check, ChevronLeft, ChevronRight, Clock, Plus } from 'lucide-react';
+import { AlertCircle, Check, ChevronLeft, ChevronRight, Clock, RefreshCw, Users } from 'lucide-react';
 import { useData } from '../../contexts/DataContext';
 import { useToast } from '../../contexts/ToastContext';
+import { getAccountRefId, getUserDisplayLabel } from '../../utils/userRefUtils';
 import {
   calculateDailyMetrics,
   getActivitiesForDate,
@@ -16,8 +17,7 @@ import {
   minutesToTimeString,
 } from '../../utils/timeUtils';
 import type { ActivityRecord, AppRoute } from '../../types';
-import { MobileShell } from '../../layouts/MobileShell';
-import { AdminBottomNav } from '../../layouts/AdminBottomNav';
+import { AdminShell } from '../../layouts/AdminShell';
 import { ActivityTimeline } from '../../components/ActivityTimeline';
 import { ActivityDetailSheet } from '../../components/ActivityDetailSheet';
 import { EmptyState } from '../../components/States';
@@ -28,22 +28,24 @@ import { LIMITS, validateReflectionFields } from '../../utils/validation';
 interface AdminDailyReportPageProps {
   currentRoute: AppRoute;
   onNavigate: (route: AppRoute) => void;
-  onOpenQuickAdd: (defaultDate?: string) => void;
 }
 
 export function AdminDailyReportPage({
   currentRoute,
   onNavigate,
-  onOpenQuickAdd,
 }: AdminDailyReportPageProps) {
   const {
     activities,
     allCategories,
     reflections,
+    availableUsers,
+    targetUserId,
     targetUserProfile,
-    editActivity,
-    deleteActivity,
+    selectAdminTargetUser,
     saveReflection,
+    refreshData,
+    refreshing,
+    error,
   } = useData();
   const { showToast } = useToast();
   const today = getTodayDateString(getBrowserTimezone());
@@ -74,8 +76,21 @@ export function AdminDailyReportPage({
     setPersonalNotes(reflection?.personalNotes || '');
   }, [selectedDate, reflection?.id, reflection?.wentWell, reflection?.toImprove, reflection?.personalNotes]);
 
+  const handleRefresh = async () => {
+    const ok = await refreshData();
+    if (ok) {
+      showToast('Data refreshed.', 'success');
+    } else {
+      showToast('Unable to refresh data.', 'error');
+    }
+  };
+
   const handleSaveReflection = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!targetUserId || !targetUserProfile) {
+      showToast('Select a user before saving daily notes.', 'error');
+      return;
+    }
     const check = validateReflectionFields(wentWell, toImprove, personalNotes);
     if (!check.valid) {
       showToast(Object.values(check.errors)[0] || 'Check note fields.', 'error');
@@ -90,7 +105,7 @@ export function AdminDailyReportPage({
         personalNotes,
         timezone: getBrowserTimezone(),
       });
-      showToast('Daily notes saved.', 'success');
+      showToast(`Daily notes saved for ${getAccountRefId(targetUserProfile.uid)}.`, 'success');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Unable to save notes.', 'error');
     } finally {
@@ -99,29 +114,43 @@ export function AdminDailyReportPage({
   };
 
   return (
-    <MobileShell bottomNav={<AdminBottomNav currentRoute={currentRoute} onNavigate={onNavigate} />}>
-      <div className="pt-4 pb-6 flex flex-col gap-4">
-        <div className="flex items-center justify-between gap-2">
-          <div>
-            <h1 className="font-display text-[22px] font-bold tracking-tight text-[var(--text-primary)]">
-              Daily records
-            </h1>
-            <p className="text-[12.5px] text-[var(--text-secondary)] mt-0.5">
-              {targetUserProfile?.displayName || 'Personal User'} · Manage &amp; edit
-            </p>
+    <AdminShell currentRoute={currentRoute} onNavigate={onNavigate}>
+      <div className="pt-4 lg:pt-0 pb-6 flex flex-col gap-4 lg:gap-5">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <h1 className="font-display text-[22px] lg:text-[24px] font-bold tracking-tight text-[var(--text-primary)]">
+                Daily records
+              </h1>
+              <p className="text-[12.5px] text-[var(--text-secondary)] mt-0.5 truncate">
+                {targetUserProfile
+                  ? `${getUserDisplayLabel(targetUserProfile)} · ${getAccountRefId(targetUserProfile.uid)}`
+                  : 'Select a user from Users'}
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0 lg:hidden">
+              <button
+                type="button"
+                onClick={handleRefresh}
+                disabled={refreshing}
+                aria-label="Refresh daily records"
+                className="min-w-[40px] min-h-[40px] rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-60"
+              >
+                <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('/admin/users')}
+                className="min-h-[40px] px-3 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[var(--text-primary)] text-[12.5px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              >
+                <Users className="w-3.5 h-3.5 text-[var(--accent-secondary)]" />
+                Users
+              </button>
+            </div>
           </div>
-          <button
-            type="button"
-            onClick={() => onOpenQuickAdd(selectedDate)}
-            className="min-h-[42px] px-3.5 rounded-xl bg-[var(--accent-primary)] text-white text-[13px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-          >
-            <Plus className="w-4 h-4" />
-            Add
-          </button>
-        </div>
 
-        {/* Date Picker */}
-        <div className="app-surface-card rounded-2xl p-2 flex items-center gap-2">
+          {/* Date Picker */}
+          <div className="app-surface-card rounded-2xl p-2 flex items-center gap-2 lg:w-[340px] shrink-0">
           <button
             type="button"
             aria-label="Previous day"
@@ -152,10 +181,13 @@ export function AdminDailyReportPage({
           >
             <ChevronRight className="w-5 h-5" />
           </button>
+          </div>
         </div>
 
+        <div className="flex flex-col gap-4 lg:grid lg:grid-cols-12 lg:gap-5 lg:items-start">
+          <div className="flex flex-col gap-4 lg:col-span-7">
         {/* Coverage Summary */}
-        <section className="app-surface-card rounded-3xl p-4">
+        <section className="app-surface-card rounded-3xl p-4 lg:p-5">
           <div className="grid grid-cols-3 gap-2 text-center">
             <div>
               <p className="font-mono text-[15px] font-semibold tabular-nums text-[var(--text-primary)]">
@@ -245,15 +277,73 @@ export function AdminDailyReportPage({
             />
           )}
         </section>
+          </div>
 
-        {/* Daily Notes (Editable by Administrator) */}
-        <section className="app-surface-card rounded-3xl p-4">
+        {/* Daily Notes (Sent directly to the selected user's Home page) */}
+        <section className="app-surface-card rounded-3xl p-4 lg:p-5 lg:col-span-5 lg:sticky lg:top-[84px]">
           <h2 className="text-[15px] font-semibold text-[var(--text-primary)] mb-1">
             Daily notes
           </h2>
           <p className="text-[11.5px] text-[var(--text-muted)] mb-3">
-            Notes saved here appear on the Personal User view for {formatDateHeading(selectedDate)}.
+            Saved notes appear directly on the selected user&apos;s Home screen for {formatDateHeading(selectedDate)}.
           </p>
+
+          {/* Explicit Recipient Selector */}
+          <div className="rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-subtle)] p-3 mb-3 flex flex-col gap-2">
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor="daily-note-recipient-select"
+                className="text-[11.5px] font-medium text-[var(--text-muted)]"
+              >
+                Send note to user ({availableUsers.length})
+              </label>
+              <button
+                type="button"
+                onClick={handleRefresh}
+                disabled={refreshing}
+                className="min-h-[28px] px-2 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1 disabled:opacity-60"
+              >
+                <RefreshCw className={`w-3 h-3 ${refreshing ? 'animate-spin' : ''}`} />
+                <span>{error ? 'Retry' : 'Refresh'}</span>
+              </button>
+            </div>
+
+            {error && (
+              <div
+                role="alert"
+                className="rounded-xl p-2.5 flex items-start gap-2 text-[12px] leading-snug"
+                style={{
+                  backgroundColor: 'var(--status-danger-soft)',
+                  color: 'var(--status-danger)',
+                }}
+              >
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span className="break-words">{error}</span>
+              </div>
+            )}
+
+            {availableUsers.length > 0 ? (
+              <select
+                id="daily-note-recipient-select"
+                value={targetUserProfile?.uid || ''}
+                onChange={(e) => {
+                  if (e.target.value) selectAdminTargetUser(e.target.value);
+                }}
+                className="app-input w-full min-h-[42px] rounded-xl px-3 text-[13.5px]"
+              >
+                {availableUsers.map((u) => (
+                  <option key={u.uid} value={u.uid}>
+                    {getUserDisplayLabel(u)} · {getAccountRefId(u.uid)}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <p className="text-[12px] text-[var(--text-secondary)] leading-relaxed">
+                No verified users yet. Once a user verifies their account, select them here to send daily notes directly to their Home page.
+              </p>
+            )}
+          </div>
+
           <form onSubmit={handleSaveReflection} className="flex flex-col gap-3">
             <div>
               <label htmlFor="adm-ref-well" className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1">
@@ -265,8 +355,9 @@ export function AdminDailyReportPage({
                 maxLength={LIMITS.reflectionMax}
                 value={wentWell}
                 onChange={(e) => setWentWell(e.target.value)}
+                disabled={!targetUserProfile}
                 placeholder="Highlights of the day..."
-                className="app-input w-full rounded-xl px-3.5 py-2.5 text-[13.5px] resize-none"
+                className="app-input w-full rounded-xl px-3.5 py-2.5 text-[13.5px] resize-none disabled:opacity-50"
               />
             </div>
             <div>
@@ -279,8 +370,9 @@ export function AdminDailyReportPage({
                 maxLength={LIMITS.reflectionMax}
                 value={toImprove}
                 onChange={(e) => setToImprove(e.target.value)}
+                disabled={!targetUserProfile}
                 placeholder="Areas to adjust..."
-                className="app-input w-full rounded-xl px-3.5 py-2.5 text-[13.5px] resize-none"
+                className="app-input w-full rounded-xl px-3.5 py-2.5 text-[13.5px] resize-none disabled:opacity-50"
               />
             </div>
             <div>
@@ -293,36 +385,35 @@ export function AdminDailyReportPage({
                 maxLength={LIMITS.reflectionMax}
                 value={personalNotes}
                 onChange={(e) => setPersonalNotes(e.target.value)}
+                disabled={!targetUserProfile}
                 placeholder="Additional details..."
-                className="app-input w-full rounded-xl px-3.5 py-2.5 text-[13.5px] resize-none"
+                className="app-input w-full rounded-xl px-3.5 py-2.5 text-[13.5px] resize-none disabled:opacity-50"
               />
             </div>
             <button
               type="submit"
-              disabled={savingReflection}
-              className="min-h-[44px] rounded-xl bg-[var(--accent-primary)] text-white text-[13.5px] font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-60"
+              disabled={savingReflection || !targetUserProfile}
+              className="min-h-[44px] rounded-xl bg-[var(--accent-primary)] text-white text-[13.5px] font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-50"
             >
               <Check className="w-4 h-4" />
-              {savingReflection ? 'Saving...' : 'Save daily notes'}
+              {savingReflection
+                ? 'Saving...'
+                : targetUserProfile
+                  ? `Save note for ${getAccountRefId(targetUserProfile.uid)}`
+                  : 'Select a user to save note'}
             </button>
           </form>
         </section>
+        </div>
       </div>
 
       <ActivityDetailSheet
         activity={selectedActivity}
         categories={allCategories}
         allActivities={activities}
+        readOnly
         onClose={() => setSelectedActivity(null)}
-        onUpdate={async (id, input) => {
-          await editActivity(id, input);
-          showToast('Activity updated.', 'success');
-        }}
-        onDelete={async (id) => {
-          await deleteActivity(id);
-          showToast('Activity deleted.', 'info');
-        }}
       />
-    </MobileShell>
+    </AdminShell>
   );
 }

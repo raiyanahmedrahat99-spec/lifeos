@@ -5,9 +5,9 @@ import { useData } from '../../contexts/DataContext';
 import { useToast } from '../../contexts/ToastContext';
 import { activeDatabaseId, activeProjectId } from '../../config/firebase';
 import { getBrowserTimezone } from '../../utils/timeUtils';
+import { getAccountRefId, getUserDisplayLabel } from '../../utils/userRefUtils';
 import type { AppRoute } from '../../types';
-import { MobileShell } from '../../layouts/MobileShell';
-import { AdminBottomNav } from '../../layouts/AdminBottomNav';
+import { AdminShell } from '../../layouts/AdminShell';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { AdminCategoriesSection } from '../../components/AdminCategoriesSection';
 
@@ -68,10 +68,10 @@ export function AdminSettingsPage({ currentRoute, onNavigate }: AdminSettingsPag
   };
 
   return (
-    <MobileShell bottomNav={<AdminBottomNav currentRoute={currentRoute} onNavigate={onNavigate} />}>
-      <div className="pt-4 pb-6 flex flex-col gap-4">
+    <AdminShell currentRoute={currentRoute} onNavigate={onNavigate}>
+      <div className="pt-4 lg:pt-0 pb-6 flex flex-col gap-4 lg:gap-5">
         <div>
-          <h1 className="font-display text-[22px] font-bold tracking-tight text-[var(--text-primary)]">
+          <h1 className="font-display text-[22px] lg:text-[24px] font-bold tracking-tight text-[var(--text-primary)]">
             Admin settings
           </h1>
           <p className="text-[12.5px] text-[var(--text-secondary)] mt-0.5 truncate">
@@ -79,11 +79,15 @@ export function AdminSettingsPage({ currentRoute, onNavigate }: AdminSettingsPag
           </p>
         </div>
 
-        {/* Category Management (Presets + Realistic Icon Picker) */}
-        <AdminCategoriesSection />
+        <div className="flex flex-col gap-4 lg:grid lg:grid-cols-12 lg:gap-5 lg:items-start">
+          {/* Category Management (Presets + Realistic Icon Picker) */}
+          <div className="lg:col-span-7">
+            <AdminCategoriesSection />
+          </div>
 
+          <div className="flex flex-col gap-4 lg:col-span-5">
         {/* Reporting & Greeting Configuration */}
-        <form onSubmit={handleSave} className="app-surface-card rounded-3xl p-4 flex flex-col gap-3.5">
+        <form onSubmit={handleSave} className="app-surface-card rounded-3xl p-4 lg:p-5 flex flex-col gap-3.5">
           <h2 className="text-[15px] font-semibold text-[var(--text-primary)]">
             Reporting &amp; greeting defaults
           </h2>
@@ -91,7 +95,7 @@ export function AdminSettingsPage({ currentRoute, onNavigate }: AdminSettingsPag
           {availableUsers.length > 0 && (
             <div>
               <label htmlFor="admin-primary-user" className="block text-[12.5px] text-[var(--text-secondary)] mb-1">
-                Primary personal user
+                Default review account
               </label>
               <select
                 id="admin-primary-user"
@@ -101,7 +105,7 @@ export function AdminSettingsPage({ currentRoute, onNavigate }: AdminSettingsPag
               >
                 {availableUsers.map((u) => (
                   <option key={u.uid} value={u.uid}>
-                    {u.displayName} ({u.email})
+                    {getUserDisplayLabel(u)} · {getAccountRefId(u.uid)}
                   </option>
                 ))}
               </select>
@@ -240,14 +244,14 @@ export function AdminSettingsPage({ currentRoute, onNavigate }: AdminSettingsPag
         <section className="app-surface-card rounded-3xl p-4 flex items-start gap-3">
           <ShieldCheck className="w-4 h-4 text-[var(--accent-secondary)] shrink-0 mt-0.5" />
           <p className="text-[12.5px] text-[var(--text-secondary)] leading-relaxed">
-            Personal User logs daily activities using Admin-assigned categories and manages their own display name. Administrator has a separate workspace to manage categories, monitor records, and configure reports.
+            Anyone can register with Email &amp; Password, verify their email, and track their own private daily activities. Admin Panel (/admin) is separate and lets you manage shared categories, review each user&apos;s logs, and send weekly or monthly reports with suggestions.
           </p>
         </section>
 
         <button
           type="button"
           onClick={() => setConfirmLogout(true)}
-          className="w-full min-h-[48px] rounded-2xl border border-[var(--border-subtle)] text-[14.5px] font-semibold inline-flex items-center justify-center gap-2"
+          className="lg:hidden w-full min-h-[48px] rounded-2xl border border-[var(--border-subtle)] text-[14.5px] font-semibold inline-flex items-center justify-center gap-2"
           style={{
             backgroundColor: 'var(--status-danger-soft)',
             color: 'var(--status-danger)',
@@ -256,6 +260,8 @@ export function AdminSettingsPage({ currentRoute, onNavigate }: AdminSettingsPag
           <LogOut className="w-4 h-4" />
           Sign out
         </button>
+          </div>
+        </div>
       </div>
 
       <ConfirmDialog
@@ -267,10 +273,10 @@ export function AdminSettingsPage({ currentRoute, onNavigate }: AdminSettingsPag
         onConfirm={async () => {
           setConfirmLogout(false);
           await signOut();
-          onNavigate('/login');
+          onNavigate('/admin/login');
         }}
         onCancel={() => setConfirmLogout(false)}
       />
-    </MobileShell>
+    </AdminShell>
   );
 }

@@ -1,10 +1,11 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   ArrowRight,
   CalendarDays,
   ChevronRight,
   Clock,
+  MessageSquareText,
   Plus,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
@@ -14,6 +15,14 @@ import {
   calculateDailyMetrics,
   getActivitiesForDate,
 } from '../utils/activityCalculations';
+import {
+  calculateDailyGoalProgress,
+  calculateStreakMetrics,
+  loadUserDailyGoals,
+  resetUserDailyGoals,
+  saveUserDailyGoals,
+  type DailyGoalConfig,
+} from '../utils/goalsAndStreakUtils';
 import {
   MINUTES_PER_DAY,
   formatDateHeading,
@@ -33,6 +42,8 @@ import { DailyRingChart } from '../components/DailyRingChart';
 import { ActivityTimeline } from '../components/ActivityTimeline';
 import { ActivityDetailSheet } from '../components/ActivityDetailSheet';
 import { CategoryIcon } from '../components/CategoryIcon';
+import { GoalsAndStreakCard } from '../components/GoalsAndStreakCard';
+import { EditGoalsSheet } from '../components/EditGoalsSheet';
 import { DashboardSkeleton, EmptyState } from '../components/States';
 import { PRIMARY_USER_DEFAULT_NAME } from '../config/categories';
 import { useToast } from '../contexts/ToastContext';
@@ -99,6 +110,7 @@ export function UserDashboardPage({
     activities,
     allCategories,
     reflections,
+    feedbackReports,
     loading,
     openQuickAdd,
     editActivity,
@@ -115,6 +127,16 @@ export function UserDashboardPage({
   const elapsedDayPercent = (elapsedDayMinutes / MINUTES_PER_DAY) * 100;
 
   const [selectedActivity, setSelectedActivity] = useState<ActivityRecord | null>(null);
+  const [editGoalsOpen, setEditGoalsOpen] = useState(false);
+
+  const storageUid = profile?.uid || 'guest';
+  const [dailyGoals, setDailyGoals] = useState<DailyGoalConfig[]>(() =>
+    loadUserDailyGoals(storageUid),
+  );
+
+  useEffect(() => {
+    setDailyGoals(loadUserDailyGoals(storageUid));
+  }, [storageUid]);
 
   const todayReflection = useMemo(
     () => reflections.find((r) => r.reflectionDate === clock.todayDateStr) || null,
@@ -129,6 +151,16 @@ export function UserDashboardPage({
   const todayMetrics = useMemo(
     () => calculateDailyMetrics(activities, clock.todayDateStr, allCategories),
     [activities, clock.todayDateStr, allCategories],
+  );
+
+  const streakMetrics = useMemo(
+    () => calculateStreakMetrics(activities, clock.todayDateStr),
+    [activities, clock.todayDateStr],
+  );
+
+  const goalsProgress = useMemo(
+    () => calculateDailyGoalProgress(activities, dailyGoals, clock.todayDateStr),
+    [activities, dailyGoals, clock.todayDateStr],
   );
 
   const totalEntries = Math.max(todayMetrics.totalActivities, 1);
@@ -295,6 +327,34 @@ export function UserDashboardPage({
               <ChevronRight className="w-4 h-4 text-[var(--text-muted)] shrink-0" aria-hidden="true" />
             </motion.button>
 
+            {/* Latest Admin Report & Suggestions (shown only when a report exists) */}
+            {feedbackReports.length > 0 && (
+              <motion.button
+                type="button"
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.3, delay: 0.06, ease: [0.16, 1, 0.3, 1] }}
+                onClick={() => onNavigate('/user/insights')}
+                className="w-full app-surface-card rounded-3xl p-4 flex items-start gap-3 text-left active:scale-[0.99] transition-transform"
+              >
+                <div className="w-10 h-10 rounded-2xl bg-[rgba(77,141,255,0.14)] border border-[rgba(77,141,255,0.25)] flex items-center justify-center shrink-0">
+                  <MessageSquareText className="w-5 h-5 text-[var(--accent-secondary)]" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <p className="text-[11.5px] font-semibold uppercase tracking-wide text-[var(--accent-secondary)]">
+                    Latest {feedbackReports[0].periodType} report
+                  </p>
+                  <p className="text-[13.5px] font-medium text-[var(--text-primary)] truncate mt-0.5">
+                    {feedbackReports[0].summary || feedbackReports[0].suggestions}
+                  </p>
+                  <p className="text-[11.5px] text-[var(--text-muted)] mt-0.5">
+                    {feedbackReports[0].periodLabel} · Tap to read feedback
+                  </p>
+                </div>
+                <ChevronRight className="w-4 h-4 text-[var(--text-muted)] shrink-0 mt-1" aria-hidden="true" />
+              </motion.button>
+            )}
+
             {/* Today Overview + Live Status Progress Bars */}
             <motion.section
               initial={{ opacity: 0, y: 10 }}
@@ -398,6 +458,14 @@ export function UserDashboardPage({
                 </div>
               </div>
             </motion.section>
+
+            {/* Consistency Streak & Daily Goals */}
+            <GoalsAndStreakCard
+              streak={streakMetrics}
+              goalsProgress={goalsProgress}
+              userKey={storageUid}
+              onEditGoals={() => setEditGoalsOpen(true)}
+            />
 
             {/* Daily 24-Hour Ring Visualization */}
             <motion.section
@@ -634,6 +702,22 @@ export function UserDashboardPage({
         onDelete={async (id) => {
           await deleteActivity(id);
           showToast('Activity deleted.', 'success');
+        }}
+      />
+
+      <EditGoalsSheet
+        open={editGoalsOpen}
+        goals={dailyGoals}
+        onClose={() => setEditGoalsOpen(false)}
+        onSave={(nextGoals) => {
+          const saved = saveUserDailyGoals(storageUid, nextGoals);
+          setDailyGoals(saved);
+          showToast('Daily goals saved.', 'success');
+        }}
+        onResetDefaults={() => {
+          const defaults = resetUserDailyGoals(storageUid);
+          setDailyGoals(defaults);
+          showToast('Goals reset to defaults.', 'info');
         }}
       />
     </MobileShell>

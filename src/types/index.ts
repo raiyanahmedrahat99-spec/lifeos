@@ -7,6 +7,8 @@ export type ActivityStatus = 'Completed' | 'Planned' | 'Skipped';
 
 export type AppRoute =
   | '/login'
+  | '/admin'
+  | '/admin/login'
   | '/user/dashboard'
   | '/user/activity'
   | '/user/add-activity'
@@ -15,6 +17,7 @@ export type AppRoute =
   | '/user/insights'
   | '/user/profile'
   | '/admin/dashboard'
+  | '/admin/users'
   | '/admin/reports/daily'
   | '/admin/reports/weekly'
   | '/admin/analytics'
@@ -123,6 +126,20 @@ export interface AdminSettings {
   defaultReportTimezone: string;
   primaryUserUid?: string;
   updatedBy: string;
+  updatedAt?: Timestamp | Date | null;
+}
+
+export type ReportPeriodType = 'weekly' | 'monthly';
+
+export interface FeedbackReport {
+  id: string;
+  userId: string;
+  periodType: ReportPeriodType;
+  periodLabel: string;
+  summary: string;
+  suggestions: string;
+  sentBy: string;
+  createdAt?: Timestamp | Date | null;
   updatedAt?: Timestamp | Date | null;
 }
 

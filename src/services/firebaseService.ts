@@ -29,7 +29,9 @@ import type {
   AdminSettings,
   CustomCategory,
   DailyReflection,
+  FeedbackReport,
   GreetingBoundaries,
+  ReportPeriodType,
   ThemeMode,
   UserProfile,
   UserRole,
@@ -215,7 +217,7 @@ export function subscribePersonalUserProfiles(
   onError?: (error: unknown) => void,
 ): Unsubscribe {
   const firestore = requireDb();
-  const q = query(collection(firestore, 'users'), where('role', '==', 'user'), limit(10));
+  const q = query(collection(firestore, 'users'), where('role', '==', 'user'), limit(50));
   return onSnapshot(
     q,
     (snapshot) => {
@@ -231,7 +233,7 @@ export async function listPersonalUserProfiles(): Promise<UserProfile[]> {
   const firestore = requireDb();
   const path = 'users';
   try {
-    const q = query(collection(firestore, 'users'), where('role', '==', 'user'), limit(10));
+    const q = query(collection(firestore, 'users'), where('role', '==', 'user'), limit(50));
     const snap = await getDocs(q);
     return snap.docs.map((d) => d.data() as UserProfile);
   } catch (error) {
@@ -486,6 +488,169 @@ export async function deleteCustomCategory(userId: string, categoryId: string): 
   const path = `users/${userId}/categories/${categoryId}`;
   try {
     await deleteDoc(doc(firestore, 'users', userId, 'categories', categoryId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export function subscribeSharedCategories(
+  onUpdate: (categories: CustomCategory[]) => void,
+  onError?: (error: unknown) => void,
+): Unsubscribe {
+  const firestore = requireDb();
+  const q = query(collection(firestore, 'sharedCategories'), limit(80));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      onUpdate(snapshot.docs.map((d) => d.data() as CustomCategory));
+    },
+    (error) => {
+      onError?.(error);
+    },
+  );
+}
+
+export async function createSharedCategory(
+  adminUid: string,
+  params: { name: string; iconKey: string; colorHex: string; subcategories: string[] },
+  explicitId?: string,
+): Promise<CustomCategory> {
+  const firestore = requireDb();
+  const id =
+    explicitId ||
+    `cat_${slugifyId(params.name, 'custom')}_${Math.random().toString(36).slice(2, 6)}`;
+  const path = `sharedCategories/${id}`;
+  const cleanSubs = params.subcategories
+    .map((s) => sanitizeText(s, LIMITS.subcategoryItemMax))
+    .filter(Boolean)
+    .slice(0, LIMITS.maxSubcategories);
+
+  const payload = {
+    id,
+    userId: adminUid,
+    name: sanitizeText(params.name, LIMITS.categoryNameMax),
+    iconKey: params.iconKey,
+    colorHex: params.colorHex,
+    isDefault: false,
+    subcategories: cleanSubs,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(doc(firestore, 'sharedCategories', id), payload);
+    return {
+      ...payload,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateSharedCategory(
+  categoryId: string,
+  params: { name: string; iconKey: string; colorHex: string; subcategories: string[] },
+): Promise<void> {
+  const firestore = requireDb();
+  const path = `sharedCategories/${categoryId}`;
+  const cleanSubs = params.subcategories
+    .map((s) => sanitizeText(s, LIMITS.subcategoryItemMax))
+    .filter(Boolean)
+    .slice(0, LIMITS.maxSubcategories);
+
+  try {
+    await updateDoc(doc(firestore, 'sharedCategories', categoryId), {
+      name: sanitizeText(params.name, LIMITS.categoryNameMax),
+      iconKey: params.iconKey,
+      colorHex: params.colorHex,
+      subcategories: cleanSubs,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteSharedCategory(categoryId: string): Promise<void> {
+  const firestore = requireDb();
+  const path = `sharedCategories/${categoryId}`;
+  try {
+    await deleteDoc(doc(firestore, 'sharedCategories', categoryId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export function subscribeFeedbackReports(
+  userId: string,
+  onUpdate: (reports: FeedbackReport[]) => void,
+  onError?: (error: unknown) => void,
+): Unsubscribe {
+  const firestore = requireDb();
+  const q = query(
+    collection(firestore, 'users', userId, 'feedbackReports'),
+    orderBy('createdAt', 'desc'),
+    limit(40),
+  );
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      onUpdate(snapshot.docs.map((d) => d.data() as FeedbackReport));
+    },
+    (error) => {
+      onError?.(error);
+    },
+  );
+}
+
+export async function createFeedbackReport(
+  userId: string,
+  adminUid: string,
+  params: {
+    periodType: ReportPeriodType;
+    periodLabel: string;
+    summary: string;
+    suggestions: string;
+  },
+  explicitId?: string,
+): Promise<FeedbackReport> {
+  const firestore = requireDb();
+  const id =
+    explicitId ||
+    `rep_${params.periodType}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const path = `users/${userId}/feedbackReports/${id}`;
+
+  const payload = {
+    id,
+    userId,
+    periodType: params.periodType,
+    periodLabel: sanitizeText(params.periodLabel, 80),
+    summary: sanitizeText(params.summary, 2000),
+    suggestions: sanitizeText(params.suggestions, 2000),
+    sentBy: adminUid,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(doc(firestore, 'users', userId, 'feedbackReports', id), payload);
+    return {
+      ...payload,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function deleteFeedbackReport(userId: string, reportId: string): Promise<void> {
+  const firestore = requireDb();
+  const path = `users/${userId}/feedbackReports/${reportId}`;
+  try {
+    await deleteDoc(doc(firestore, 'users', userId, 'feedbackReports', reportId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }

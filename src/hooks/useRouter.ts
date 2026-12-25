@@ -3,6 +3,8 @@ import type { AppRoute } from '../types';
 
 const VALID_ROUTES = new Set<string>([
   '/login',
+  '/admin',
+  '/admin/login',
   '/user/dashboard',
   '/user/activity',
   '/user/add-activity',
@@ -11,6 +13,7 @@ const VALID_ROUTES = new Set<string>([
   '/user/insights',
   '/user/profile',
   '/admin/dashboard',
+  '/admin/users',
   '/admin/reports/daily',
   '/admin/reports/weekly',
   '/admin/analytics',
@@ -19,6 +22,9 @@ const VALID_ROUTES = new Set<string>([
 
 function normalizePath(pathname: string): AppRoute {
   const trimmed = pathname.length > 1 && pathname.endsWith('/') ? pathname.slice(0, -1) : pathname;
+  if (trimmed === '/admin') {
+    return '/admin/login';
+  }
   if (VALID_ROUTES.has(trimmed)) {
     return trimmed as AppRoute;
   }

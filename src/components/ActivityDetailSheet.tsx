@@ -170,7 +170,7 @@ export function ActivityDetailSheet({
 
             {readOnly ? (
               <p className="text-[12px] text-[var(--text-muted)] text-center pt-1">
-                View only. Updates are managed by the Administrator.
+                View only. Activity entries are managed by the user.
               </p>
             ) : (
               <div className="flex items-center gap-2.5 pt-2">

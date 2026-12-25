@@ -42,16 +42,6 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
-    function isPersonalUserEmail() {
-      return isVerified() && request.auth.token.email == 'gfreecity61@gmail.com';
-    }
-
-    function isTargetPersonalUserByEmail(userId) {
-      return isPersonalUserEmail()
-        && exists(/databases/$(database)/documents/users/$(userId))
-        && get(/databases/$(database)/documents/users/$(userId)).data.email == 'gfreecity61@gmail.com';
-    }
-
     function isBootstrappedAdminEmail() {
       return isVerified() && request.auth.token.email == 'raiyanahmedrahat99@gmail.com';
     }
@@ -158,6 +148,27 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidSharedCategory(data, pathCategoryId) {
+      return data.keys().hasAll([
+          'id', 'userId', 'name', 'iconKey', 'colorHex',
+          'isDefault', 'subcategories', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'userId', 'name', 'iconKey', 'colorHex',
+          'isDefault', 'subcategories', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id) && data.id == pathCategoryId
+        && isValidId(data.userId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 60
+        && data.iconKey is string && data.iconKey.size() >= 1 && data.iconKey.size() <= 40 && data.iconKey.matches('^[a-z0-9_\\-]+$')
+        && data.colorHex is string && data.colorHex.size() == 7 && data.colorHex.matches('^#[0-9a-fA-F]{6}$')
+        && data.isDefault is bool
+        && data.subcategories is list && data.subcategories.size() <= 25
+        && (data.subcategories.size() == 0 || (data.subcategories[0] is string && data.subcategories[0].size() >= 1 && data.subcategories[0].size() <= 50))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidReflection(data, pathUserId, pathDateId) {
       return data.keys().hasAll([
           'id', 'userId', 'reflectionDate', 'wentWell', 'toImprove',
@@ -174,6 +185,27 @@ service cloud.firestore {
         && data.toImprove is string && data.toImprove.size() <= 1000
         && data.personalNotes is string && data.personalNotes.size() <= 1000
         && data.timezone is string && data.timezone.size() >= 1 && data.timezone.size() <= 80
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFeedbackReport(data, pathUserId, pathReportId) {
+      return data.keys().hasAll([
+          'id', 'userId', 'periodType', 'periodLabel', 'summary',
+          'suggestions', 'sentBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'userId', 'periodType', 'periodLabel', 'summary',
+          'suggestions', 'sentBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id) && data.id == pathReportId
+        && isValidId(data.userId) && data.userId == pathUserId
+        && data.periodType in ['weekly', 'monthly']
+        && data.periodLabel is string && data.periodLabel.size() >= 1 && data.periodLabel.size() <= 80
+        && data.summary is string && data.summary.size() <= 2000
+        && data.suggestions is string && data.suggestions.size() <= 2000
+        && (data.summary.size() >= 1 || data.suggestions.size() >= 1)
+        && isValidId(data.sentBy) && data.sentBy == request.auth.uid
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -208,42 +240,43 @@ service cloud.firestore {
     }
 
     // ---------------------------------------------------------
-    // One-Time Account Setup Lock (non-PII, write-once)
-    // Once a role creates/signs in once, setup is locked forever
-    // across all devices. Only password reset remains available.
+    // Shared Categories (Managed by Admin, Read-only for all Verified Users)
     // ---------------------------------------------------------
-    match /setupStatus/{roleKey} {
-      allow get: if roleKey in ['user', 'admin'];
-      allow list: if false;
-      allow create: if isSignedIn()
-        && roleKey in ['user', 'admin']
-        && (
-          (roleKey == 'user' && request.auth.token.email == 'gfreecity61@gmail.com') ||
-          (roleKey == 'admin' && request.auth.token.email == 'raiyanahmedrahat99@gmail.com')
-        )
-        && incoming().keys().hasAll(['locked', 'lockedAt'])
-        && incoming().keys().hasOnly(['locked', 'lockedAt'])
-        && incoming().locked == true
-        && incoming().lockedAt == request.time;
-      allow update, delete: if false;
+    match /sharedCategories/{categoryId} {
+      allow get, list: if isVerified() || isAdmin();
+      allow create: if isAdmin()
+        && isValidId(categoryId)
+        && isValidSharedCategory(incoming(), categoryId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(categoryId)
+        && isValidSharedCategory(incoming(), categoryId)
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'iconKey', 'colorHex', 'subcategories', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(categoryId) && existing().isDefault == false;
     }
 
     // ---------------------------------------------------------
-    // User Profiles
-    // - Personal User (gfreecity61@gmail.com): can read & update own displayName/timezone
-    // - Administrator (raiyanahmedrahat99@gmail.com): read/write/manage
+    // Multi-User Profiles
+    // - Any verified user can create & manage ONLY their own profile
+    // - Users cannot list other users or escalate their role
+    // - Single Administrator can read/list/manage all user profiles
     // ---------------------------------------------------------
     match /users/{userId} {
-      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isTargetPersonalUserByEmail(userId) || isAdmin());
-      allow list: if isSignedIn() && (existing().uid == request.auth.uid || isAdmin());
-      allow create: if isSignedIn()
-        && isVerified()
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerified()
         && isValidId(userId)
         && isValidUserProfile(incoming(), userId)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && (
-          (isOwner(userId) && incoming().role == 'user') ||
+          (isOwner(userId) && incoming().role == 'user' && incoming().email == request.auth.token.email) ||
           isAdmin()
         );
       allow update: if isSignedIn()
@@ -262,6 +295,7 @@ service cloud.firestore {
             ])
           ) || (
             isOwner(userId)
+            && isVerified()
             && incoming().role == existing().role
             && incoming().email == existing().email
             && incoming().diff(existing()).affectedKeys().hasOnly([
@@ -272,25 +306,20 @@ service cloud.firestore {
       allow delete: if false;
 
       // ---------------------------------------------------------
-      // Activities Subcollection
-      // - Personal User: FULL CREATE / READ / UPDATE / DELETE on own activities
-      // - Administrator: FULL READ / CREATE / UPDATE / DELETE (monitoring & management)
+      // Activities Subcollection (Strict Per-User Isolation)
+      // - Verified owner: full CRUD on OWN activities only
+      // - Administrator: full read/manage across any user
       // ---------------------------------------------------------
       match /activities/{activityId} {
-        allow get: if isSignedIn() && isValidId(userId) && isValidId(activityId)
-          && (isOwner(userId) || isTargetPersonalUserByEmail(userId) || isAdmin());
-        allow list: if isSignedIn()
-          && (isOwner(userId) || isTargetPersonalUserByEmail(userId) || isAdmin());
-        allow create: if isSignedIn()
-          && (isAdmin() || (isOwner(userId) && isVerified()))
+        allow get, list: if isValidId(userId) && ((isOwner(userId) && isVerified()) || isAdmin());
+        allow create: if (isAdmin() || (isOwner(userId) && isVerified()))
           && isValidId(userId)
           && isValidId(activityId)
           && isValidActivity(incoming(), userId, activityId)
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
           && parentUserExists(userId);
-        allow update: if isSignedIn()
-          && (isAdmin() || (isOwner(userId) && isVerified()))
+        allow update: if (isAdmin() || (isOwner(userId) && isVerified()))
           && isValidId(userId)
           && isValidId(activityId)
           && isValidActivity(incoming(), userId, activityId)
@@ -303,22 +332,16 @@ service cloud.firestore {
             'appName', 'activityDate', 'startTime', 'endTime', 'durationMinutes',
             'crossesMidnight', 'status', 'notes', 'timezone', 'updatedAt'
           ]);
-        allow delete: if isSignedIn()
-          && (isAdmin() || (isOwner(userId) && isVerified()))
+        allow delete: if (isAdmin() || (isOwner(userId) && isVerified()))
           && isValidId(userId)
           && isValidId(activityId);
       }
 
       // ---------------------------------------------------------
-      // Custom Categories Subcollection
-      // - Personal User: READ-ONLY (sees categories managed by Admin)
-      // - Administrator: FULL CREATE / READ / UPDATE / DELETE
+      // Per-User Custom Categories (legacy fallback; Admin-managed)
       // ---------------------------------------------------------
       match /categories/{categoryId} {
-        allow get: if isSignedIn() && isValidId(userId) && isValidId(categoryId)
-          && (isOwner(userId) || isPersonalUserEmail() || isAdmin());
-        allow list: if isSignedIn()
-          && (isOwner(userId) || isPersonalUserEmail() || isAdmin());
+        allow get, list: if isValidId(userId) && ((isOwner(userId) && isVerified()) || isAdmin());
         allow create: if isAdmin()
           && isValidId(userId)
           && isValidId(categoryId)
@@ -341,15 +364,10 @@ service cloud.firestore {
       }
 
       // ---------------------------------------------------------
-      // Daily Reflections Subcollection
-      // - Personal User: READ-ONLY
-      // - Administrator: FULL CREATE / READ / UPDATE / DELETE
+      // Daily Reflections / Notes (Owner read-only, Admin write)
       // ---------------------------------------------------------
       match /reflections/{dateId} {
-        allow get: if isSignedIn() && isValidId(userId) && isValidDateId(dateId)
-          && (isOwner(userId) || isTargetPersonalUserByEmail(userId) || isAdmin());
-        allow list: if isSignedIn()
-          && (isOwner(userId) || isTargetPersonalUserByEmail(userId) || isAdmin());
+        allow get, list: if isValidId(userId) && ((isOwner(userId) && isVerified()) || isAdmin());
         allow create: if isAdmin()
           && isValidId(userId)
           && isValidDateId(dateId)
@@ -371,14 +389,41 @@ service cloud.firestore {
           ]);
         allow delete: if isAdmin() && isValidId(userId) && isValidDateId(dateId);
       }
+
+      // ---------------------------------------------------------
+      // Admin Weekly / Monthly Reports & Suggestions per User
+      // - Verified owner: read-only (receives Admin reports live)
+      // - Administrator: full create/update/delete
+      // ---------------------------------------------------------
+      match /feedbackReports/{reportId} {
+        allow get, list: if isValidId(userId) && ((isOwner(userId) && isVerified()) || isAdmin());
+        allow create: if isAdmin()
+          && isValidId(userId)
+          && isValidId(reportId)
+          && isValidFeedbackReport(incoming(), userId, reportId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+        allow update: if isAdmin()
+          && isValidId(userId)
+          && isValidId(reportId)
+          && isValidFeedbackReport(incoming(), userId, reportId)
+          && incoming().userId == existing().userId
+          && incoming().id == existing().id
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'periodType', 'periodLabel', 'summary', 'suggestions', 'sentBy', 'updatedAt'
+          ]);
+        allow delete: if isAdmin() && isValidId(userId) && isValidId(reportId);
+      }
     }
 
     // ---------------------------------------------------------
     // Private Administrator Settings
     // ---------------------------------------------------------
     match /adminSettings/{settingId} {
-      allow get: if isAdmin() && isValidId(settingId);
-      allow list: if isAdmin();
+      allow get, list: if isAdmin();
       allow create: if isAdmin()
         && isValidId(settingId)
         && isValidAdminSettings(incoming(), settingId)

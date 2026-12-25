@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { BarChart3, Moon, Smartphone, BookOpen, Activity } from 'lucide-react';
+import { BarChart3, MessageSquareText, Moon, Smartphone, BookOpen, Activity } from 'lucide-react';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { useData } from '../contexts/DataContext';
 import {
@@ -32,7 +32,7 @@ export function InsightsPage({
   currentRoute,
   onNavigate,
 }: InsightsPageProps) {
-  const { activities, allCategories } = useData();
+  const { activities, allCategories, feedbackReports } = useData();
   const today = getTodayDateString(getBrowserTimezone());
   const [range, setRange] = useState<'daily' | 'weekly'>('weekly');
 
@@ -108,6 +108,46 @@ export function InsightsPage({
             Last 7 days
           </button>
         </div>
+
+        {/* Reports & Suggestions from Admin */}
+        {feedbackReports.length > 0 && (
+          <section className="app-surface-card rounded-3xl p-4 flex flex-col gap-3">
+            <div className="flex items-center gap-2">
+              <MessageSquareText className="w-4 h-4 text-[var(--accent-secondary)] shrink-0" />
+              <h2 className="text-[15px] font-semibold text-[var(--text-primary)]">
+                Reports &amp; suggestions
+              </h2>
+            </div>
+            <div className="flex flex-col divide-y divide-[var(--border-subtle)]">
+              {feedbackReports.map((rep) => (
+                <article key={rep.id} className="py-3 first:pt-0 last:pb-0 flex flex-col gap-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11.5px] font-semibold uppercase tracking-wide text-[var(--accent-secondary)]">
+                      {rep.periodType === 'weekly' ? 'Weekly report' : 'Monthly report'}
+                    </span>
+                    <span className="text-[11px] text-[var(--text-muted)] truncate">
+                      {rep.periodLabel}
+                    </span>
+                  </div>
+                  {rep.summary && (
+                    <p className="text-[13px] text-[var(--text-primary)] leading-relaxed">
+                      {rep.summary}
+                    </p>
+                  )}
+                  {rep.suggestions && (
+                    <div
+                      className="rounded-xl p-2.5 mt-0.5 text-[12.5px] leading-relaxed text-[var(--text-secondary)]"
+                      style={{ backgroundColor: 'rgba(77, 141, 255, 0.08)' }}
+                    >
+                      <span className="font-semibold text-[var(--text-primary)]">Suggestions: </span>
+                      {rep.suggestions}
+                    </div>
+                  )}
+                </article>
+              ))}
+            </div>
+          </section>
+        )}
 
         {activities.length === 0 ? (
           <div className="app-surface-card rounded-3xl p-4">

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   AlertCircle,
@@ -6,13 +6,10 @@ import {
   CheckCircle2,
   Eye,
   EyeOff,
-  Lock,
-  ShieldCheck,
-  User,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
-import type { AppRoute, UserRole } from '../types';
+import type { AppRoute } from '../types';
 
 interface LoginPageProps {
   onNavigate: (route: AppRoute, options?: { replace?: boolean }) => void;
@@ -27,12 +24,9 @@ export function LoginPage({ onNavigate }: LoginPageProps) {
     resetPassword,
     authError,
     clearAuthError,
-    setupLocked,
-    setupStatusLoading,
   } = useAuth();
   const { showToast } = useToast();
 
-  const [selectedRole, setSelectedRole] = useState<UserRole>('user');
   const [mode, setMode] = useState<'signin' | 'setup'>('signin');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -42,25 +36,7 @@ export function LoginPage({ onNavigate }: LoginPageProps) {
   const [localError, setLocalError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
-  const isRoleLocked = setupLocked[selectedRole];
-  const effectiveMode = isRoleLocked ? 'signin' : mode;
   const displayedError = localError || authError;
-
-  useEffect(() => {
-    if (isRoleLocked && mode === 'setup') {
-      setMode('signin');
-    }
-  }, [isRoleLocked, mode]);
-
-  const handleRoleChange = (nextRole: UserRole) => {
-    setSelectedRole(nextRole);
-    setEmail('');
-    setPassword('');
-    setMode('signin');
-    setLocalError(null);
-    setStatusMessage(null);
-    clearAuthError();
-  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -78,24 +54,21 @@ export function LoginPage({ onNavigate }: LoginPageProps) {
       setLocalError('Enter a password to continue.');
       return;
     }
+    if (mode === 'setup' && password.length < 6) {
+      setLocalError('Choose a password with at least 6 characters.');
+      return;
+    }
 
     setLoading(true);
     try {
-      if (effectiveMode === 'setup') {
-        const targetRole = await createAccount(trimmedEmail, password, selectedRole);
-        showToast('Account created and locked. Verification email sent.', 'success');
-        onNavigate(targetRole === 'admin' ? '/admin/dashboard' : '/user/dashboard', {
-          replace: true,
-        });
+      if (mode === 'setup') {
+        await createAccount(trimmedEmail, password, 'user');
+        showToast('Account created. Verification link sent to your email.', 'success');
+        onNavigate('/user/dashboard', { replace: true });
       } else {
-        const targetRole = await signInWithPassword(trimmedEmail, password, selectedRole);
-        showToast(
-          targetRole === 'admin' ? 'Signed in as Administrator.' : 'Welcome.',
-          'success',
-        );
-        onNavigate(targetRole === 'admin' ? '/admin/dashboard' : '/user/dashboard', {
-          replace: true,
-        });
+        await signInWithPassword(trimmedEmail, password, 'user');
+        showToast('Welcome back.', 'success');
+        onNavigate('/user/dashboard', { replace: true });
       }
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : 'Unable to continue.');
@@ -155,7 +128,7 @@ export function LoginPage({ onNavigate }: LoginPageProps) {
               transition={{ duration: 0.65, ease: APPLE_EASE }}
               className="font-display text-[36px] font-bold tracking-[-0.03em] text-[var(--text-primary)] leading-tight"
             >
-              Welcome
+              {mode === 'setup' ? 'Create account' : 'Welcome'}
             </motion.h1>
             <motion.p
               initial={{ opacity: 0, y: 12, filter: 'blur(4px)' }}
@@ -163,8 +136,8 @@ export function LoginPage({ onNavigate }: LoginPageProps) {
               transition={{ duration: 0.55, delay: 0.16, ease: APPLE_EASE }}
               className="text-[13.5px] text-[var(--text-secondary)] mt-1.5 leading-relaxed"
             >
-              {effectiveMode === 'setup'
-                ? 'Set your password once to lock this account.'
+              {mode === 'setup'
+                ? 'Start your private daily activity journal.'
                 : 'Your day, clear and organized.'}
             </motion.p>
           </div>
@@ -182,50 +155,6 @@ export function LoginPage({ onNavigate }: LoginPageProps) {
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.45, delay: 0.36, ease: APPLE_EASE }}
-            >
-              <span className="block text-[12px] font-medium text-[var(--text-secondary)] mb-2">
-                Select role
-              </span>
-              <div
-                className="grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-[#0A1120] border border-[var(--border-subtle)]"
-                role="radiogroup"
-                aria-label="Select role"
-              >
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={selectedRole === 'user'}
-                  onClick={() => handleRoleChange('user')}
-                  className={`min-h-[44px] rounded-xl text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 transition-all whitespace-nowrap ${
-                    selectedRole === 'user'
-                      ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)] border border-[var(--border-strong)] shadow-sm'
-                      : 'text-[var(--text-muted)] border border-transparent hover:text-[var(--text-secondary)]'
-                  }`}
-                >
-                  <User className="w-4 h-4 shrink-0" />
-                  Personal User
-                </button>
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={selectedRole === 'admin'}
-                  onClick={() => handleRoleChange('admin')}
-                  className={`min-h-[44px] rounded-xl text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 transition-all whitespace-nowrap ${
-                    selectedRole === 'admin'
-                      ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)] border border-[var(--border-strong)] shadow-sm'
-                      : 'text-[var(--text-muted)] border border-transparent hover:text-[var(--text-secondary)]'
-                  }`}
-                >
-                  <ShieldCheck className="w-4 h-4 shrink-0" />
-                  Administrator
-                </button>
-              </div>
-            </motion.div>
-
-            <motion.div
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.45, delay: 0.43, ease: APPLE_EASE }}
             >
               <label
                 htmlFor="login-email"
@@ -256,16 +185,16 @@ export function LoginPage({ onNavigate }: LoginPageProps) {
             <motion.div
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.45, delay: 0.5, ease: APPLE_EASE }}
+              transition={{ duration: 0.45, delay: 0.44, ease: APPLE_EASE }}
             >
               <div className="flex items-center justify-between mb-1.5">
                 <label
                   htmlFor="login-password"
                   className="block text-[12px] font-medium text-[var(--text-secondary)]"
                 >
-                  {effectiveMode === 'setup' ? 'Choose password' : 'Password'}
+                  {mode === 'setup' ? 'Choose password' : 'Password'}
                 </label>
-                {effectiveMode === 'signin' && (
+                {mode === 'signin' && (
                   <button
                     type="button"
                     onClick={handlePasswordReset}
@@ -280,13 +209,13 @@ export function LoginPage({ onNavigate }: LoginPageProps) {
                 <input
                   id="login-password"
                   type={showPassword ? 'text' : 'password'}
-                  autoComplete={effectiveMode === 'setup' ? 'new-password' : 'current-password'}
+                  autoComplete={mode === 'setup' ? 'new-password' : 'current-password'}
                   value={password}
                   onChange={(e) => {
                     setPassword(e.target.value);
                     if (localError) setLocalError(null);
                   }}
-                  placeholder={effectiveMode === 'setup' ? 'At least 6 characters' : 'Enter your password'}
+                  placeholder={mode === 'setup' ? 'At least 6 characters' : 'Enter your password'}
                   className="app-input w-full min-h-[46px] rounded-xl pl-3.5 pr-11 text-[14.5px]"
                 />
                 <button
@@ -340,7 +269,7 @@ export function LoginPage({ onNavigate }: LoginPageProps) {
               disabled={loading}
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.45, delay: 0.57, ease: APPLE_EASE }}
+              transition={{ duration: 0.45, delay: 0.52, ease: APPLE_EASE }}
               className="w-full min-h-[48px] rounded-xl text-white text-[15px] font-semibold inline-flex items-center justify-center gap-2 active:scale-[0.98] transition-transform disabled:opacity-60 mt-0.5"
               style={{
                 background: 'linear-gradient(135deg, #4D8DFF 0%, #3472EE 100%)',
@@ -349,11 +278,11 @@ export function LoginPage({ onNavigate }: LoginPageProps) {
             >
               <span>
                 {loading
-                  ? effectiveMode === 'setup'
+                  ? mode === 'setup'
                     ? 'Creating account...'
                     : 'Signing in...'
-                  : effectiveMode === 'setup'
-                    ? 'Create account & lock setup'
+                  : mode === 'setup'
+                    ? 'Create account'
                     : 'Sign in'}
               </span>
               <ArrowRight className="w-4 h-4" />
@@ -362,29 +291,22 @@ export function LoginPage({ onNavigate }: LoginPageProps) {
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
-              transition={{ duration: 0.4, delay: 0.65, ease: APPLE_EASE }}
+              transition={{ duration: 0.4, delay: 0.6, ease: APPLE_EASE }}
             >
-              {isRoleLocked ? (
-                <p className="min-h-[28px] w-full inline-flex items-center justify-center gap-1.5 text-[11.5px] text-[var(--text-muted)]">
-                  <Lock className="w-3.5 h-3.5 shrink-0" />
-                  <span>Account setup locked. Use Reset password? if needed.</span>
-                </p>
-              ) : !setupStatusLoading ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMode((prev) => (prev === 'signin' ? 'setup' : 'signin'));
-                    setLocalError(null);
-                    setStatusMessage(null);
-                    clearAuthError();
-                  }}
-                  className="w-full min-h-[34px] text-center text-[12.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
-                >
-                  {effectiveMode === 'signin'
-                    ? 'First time? Create account'
-                    : 'Already created? Back to Sign in'}
-                </button>
-              ) : null}
+              <button
+                type="button"
+                onClick={() => {
+                  setMode((prev) => (prev === 'signin' ? 'setup' : 'signin'));
+                  setLocalError(null);
+                  setStatusMessage(null);
+                  clearAuthError();
+                }}
+                className="w-full min-h-[34px] text-center text-[12.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
+              >
+                {mode === 'signin'
+                  ? 'New here? Create account'
+                  : 'Already have an account? Sign in'}
+              </button>
             </motion.div>
           </motion.form>
         </div>

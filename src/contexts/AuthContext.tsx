@@ -20,14 +20,10 @@ import { auth, extractFirestoreMessage, isFirebaseConfigured, testConnection } f
 import {
   ADMIN_USER_EMAIL,
   DEFAULT_GREETING_BOUNDARIES,
-  PERSONAL_USER_EMAIL,
 } from '../config/categories';
 import {
-  checkAdminMarker,
   createUserProfile,
-  fetchSetupLockStatus,
   fetchUserProfile,
-  markSetupLocked,
   updateUserProfile as updateProfileDoc,
 } from '../services/firebaseService';
 import type { GreetingBoundaries, ThemeMode, UserProfile, UserRole } from '../types';
@@ -60,7 +56,7 @@ export interface AuthContextValue {
   resetPassword: (email: string) => Promise<void>;
   signOut: () => Promise<void>;
   recheckConnection: () => Promise<'online' | 'offline' | 'unconfigured'>;
-  refreshAuthState: () => Promise<void>;
+  refreshAuthState: () => Promise<boolean>;
   sendVerificationEmail: () => Promise<void>;
   saveProfileChanges: (
     targetUid: string,
@@ -79,34 +75,6 @@ export interface AuthContextValue {
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
-
-const SETUP_LOCK_STORAGE_KEY = 'app_setup_locks';
-
-function readLocalSetupLocks(): Record<UserRole, boolean> {
-  if (typeof window === 'undefined') return { user: false, admin: false };
-  try {
-    const raw = window.localStorage.getItem(SETUP_LOCK_STORAGE_KEY);
-    if (!raw) return { user: false, admin: false };
-    const parsed = JSON.parse(raw) as Partial<Record<UserRole, unknown>>;
-    return {
-      user: parsed.user === true,
-      admin: parsed.admin === true,
-    };
-  } catch {
-    return { user: false, admin: false };
-  }
-}
-
-function writeLocalSetupLock(targetRole: UserRole) {
-  if (typeof window === 'undefined') return;
-  try {
-    const current = readLocalSetupLocks();
-    const next = { ...current, [targetRole]: true };
-    window.localStorage.setItem(SETUP_LOCK_STORAGE_KEY, JSON.stringify(next));
-  } catch {
-    // Ignore storage errors in restricted browser modes
-  }
-}
 
 function mapAuthErrorMessage(error: unknown, isLocked = false): string {
   if (typeof error === 'object' && error !== null && 'code' in error) {
@@ -158,21 +126,14 @@ function writeCachedDisplayName(uid: string, name: string) {
   }
 }
 
-function resolveRoleFromEmailSync(email: string | null | undefined): UserRole | null {
+function resolveRoleFromEmailSync(email: string | null | undefined): UserRole {
   const emailLower = (email || '').toLowerCase();
   if (emailLower === ADMIN_USER_EMAIL.toLowerCase()) return 'admin';
-  if (emailLower === PERSONAL_USER_EMAIL.toLowerCase()) return 'user';
-  return null;
+  return 'user';
 }
 
 async function resolveTrustedRole(firebaseUser: User): Promise<UserRole> {
-  const syncRole = resolveRoleFromEmailSync(firebaseUser.email);
-  if (syncRole) return syncRole;
-
-  const hasAdminMarker = await checkAdminMarker(firebaseUser.uid);
-  if (hasAdminMarker) return 'admin';
-
-  return 'user';
+  return resolveRoleFromEmailSync(firebaseUser.email);
 }
 
 function buildImmediateProfile(firebaseUser: User, trustedRole: UserRole): UserProfile {
@@ -202,15 +163,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [role, setRole] = useState<UserRole | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
-  const [setupLocked, setSetupLocked] = useState<Record<UserRole, boolean>>(readLocalSetupLocks);
-  const [setupStatusLoading, setSetupStatusLoading] = useState<boolean>(false);
+  const [setupLocked] = useState<Record<UserRole, boolean>>({ user: false, admin: true });
+  const [setupStatusLoading] = useState<boolean>(false);
 
-  const lockRoleSetup = useCallback(async (targetRole: UserRole, persistRemote = true) => {
-    writeLocalSetupLock(targetRole);
-    setSetupLocked((prev) => (prev[targetRole] ? prev : { ...prev, [targetRole]: true }));
-    if (persistRemote) {
-      void markSetupLocked(targetRole);
-    }
+  const lockRoleSetup = useCallback(async (_targetRole: UserRole, _persistRemote = true) => {
+    // Open multi-user registration is enabled; setup lock is kept only for Admin.
   }, []);
 
   useEffect(() => {
@@ -218,22 +175,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     testConnection().then((status) => {
       if (active) setConnectionStatus(status);
     });
-    if (isFirebaseConfigured) {
-      Promise.all([fetchSetupLockStatus('user'), fetchSetupLockStatus('admin')]).then(
-        ([userLocked, adminLocked]) => {
-          if (!active) return;
-          setSetupLocked((prev) => {
-            const next = {
-              user: prev.user || userLocked === true,
-              admin: prev.admin || adminLocked === true,
-            };
-            if (next.user) writeLocalSetupLock('user');
-            if (next.admin) writeLocalSetupLock('admin');
-            return next;
-          });
-        },
-      );
-    }
     return () => {
       active = false;
     };
@@ -362,12 +303,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       const normalized = email.trim().toLowerCase();
       if (expectedRole === 'admin' && normalized !== ADMIN_USER_EMAIL.toLowerCase()) {
-        const msg = 'This email is not authorized for Administrator access.';
+        const msg = 'This email is not authorized for the Admin Panel.';
         setAuthError(msg);
         throw new Error(msg);
       }
-      if (expectedRole === 'user' && normalized !== PERSONAL_USER_EMAIL.toLowerCase()) {
-        const msg = 'This email is not authorized for Personal User access.';
+      if (expectedRole === 'user' && normalized === ADMIN_USER_EMAIL.toLowerCase()) {
+        const msg = 'Please use a standard user account on this page.';
         setAuthError(msg);
         throw new Error(msg);
       }
@@ -375,23 +316,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       try {
         const credential = await signInWithEmailAndPassword(auth, email.trim(), password);
         const firebaseUser = credential.user;
-        const trustedRole = resolveRoleFromEmailSync(firebaseUser.email) ?? expectedRole;
+        await withTimeout(firebaseUser.reload(), 2500).catch(() => {});
+        const trustedRole = resolveRoleFromEmailSync(firebaseUser.email);
 
         if (expectedRole !== trustedRole) {
           await firebaseSignOut(auth);
           setUser(null);
           setProfile(null);
           setRole(null);
-          const msg = 'This account does not match the selected role.';
+          const msg = 'This account is not permitted on this sign-in page.';
           setAuthError(msg);
           throw new Error(msg);
         }
 
-        // Navigate immediately — hydrate Firestore profile & setup lock in background
         setUser(firebaseUser);
         setRole(trustedRole);
         setProfile(buildImmediateProfile(firebaseUser, trustedRole));
-        void lockRoleSetup(trustedRole, true);
+        void lockRoleSetup(trustedRole, false);
         void hydrateFirebaseUser(firebaseUser, trustedRole).then(({ userProfile }) => {
           setProfile((prev) => ({
             ...userProfile,
@@ -400,12 +341,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         });
         return trustedRole;
       } catch (error) {
-        const msg = mapAuthErrorMessage(error, setupLocked[expectedRole]);
+        const msg = mapAuthErrorMessage(error, expectedRole === 'admin');
         setAuthError(msg);
         throw new Error(msg);
       }
     },
-    [hydrateFirebaseUser, lockRoleSetup, setupLocked],
+    [hydrateFirebaseUser, lockRoleSetup],
   );
 
   const createAccount = useCallback(
@@ -415,20 +356,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
       setAuthError(null);
 
-      if (setupLocked[expectedRole]) {
-        const msg = 'This account is already set up and locked. Please sign in or use Reset password?.';
+      if (expectedRole === 'admin') {
+        const msg = 'Admin accounts cannot be created from this page.';
         setAuthError(msg);
         throw new Error(msg);
       }
 
       const normalized = email.trim().toLowerCase();
-      if (expectedRole === 'admin' && normalized !== ADMIN_USER_EMAIL.toLowerCase()) {
-        const msg = 'This email is not authorized for Administrator account setup.';
-        setAuthError(msg);
-        throw new Error(msg);
-      }
-      if (expectedRole === 'user' && normalized !== PERSONAL_USER_EMAIL.toLowerCase()) {
-        const msg = 'This email is not authorized for Personal User account setup.';
+      if (normalized === ADMIN_USER_EMAIL.toLowerCase()) {
+        const msg = 'This email is reserved and cannot be registered as a user account.';
         setAuthError(msg);
         throw new Error(msg);
       }
@@ -441,34 +377,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       try {
         const credential = await createUserWithEmailAndPassword(auth, email.trim(), password);
         const firebaseUser = credential.user;
-        const trustedRole = resolveRoleFromEmailSync(firebaseUser.email) ?? expectedRole;
+
+        // Mandatory email verification link sent immediately upon registration
+        await sendEmailVerification(firebaseUser).catch(() => {});
 
         setUser(firebaseUser);
-        setRole(trustedRole);
-        setProfile(buildImmediateProfile(firebaseUser, trustedRole));
-        void sendEmailVerification(firebaseUser).catch(() => {});
-        void lockRoleSetup(trustedRole, true);
-        void hydrateFirebaseUser(firebaseUser, trustedRole).then(({ userProfile }) => {
-          setProfile((prev) => ({
-            ...userProfile,
-            displayName: userProfile.displayName || prev?.displayName || '',
-          }));
-        });
-        return trustedRole;
+        setRole('user');
+        setProfile(buildImmediateProfile(firebaseUser, 'user'));
+        return 'user';
       } catch (error) {
-        const code =
-          typeof error === 'object' && error !== null && 'code' in error
-            ? String((error as { code: unknown }).code)
-            : '';
-        if (code === 'auth/email-already-in-use') {
-          void lockRoleSetup(expectedRole, false);
-        }
-        const msg = mapAuthErrorMessage(error, code === 'auth/email-already-in-use');
+        const msg = mapAuthErrorMessage(error, false);
         setAuthError(msg);
         throw new Error(msg);
       }
     },
-    [hydrateFirebaseUser, lockRoleSetup, setupLocked],
+    [],
   );
 
   const resetPassword = useCallback(async (email: string) => {
@@ -496,14 +419,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setAuthError(null);
   }, []);
 
-  const refreshAuthState = useCallback(async () => {
-    if (!auth?.currentUser) return;
+  const refreshAuthState = useCallback(async (): Promise<boolean> => {
+    if (!auth?.currentUser) return false;
     await auth.currentUser.reload();
     const reloaded = auth.currentUser;
+    const verified = Boolean(reloaded.emailVerified);
     setUser(reloaded);
     const { trustedRole, userProfile } = await hydrateFirebaseUser(reloaded);
     setRole(trustedRole);
     setProfile(userProfile);
+    return verified;
   }, [hydrateFirebaseUser]);
 
   const sendVerificationEmail = useCallback(async () => {
