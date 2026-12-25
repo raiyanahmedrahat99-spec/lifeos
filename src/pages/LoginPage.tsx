@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
+import { markNewAccountWelcomePending } from '../components/WelcomeIntro';
 import type { AppRoute } from '../types';
 
 interface LoginPageProps {
@@ -63,6 +64,7 @@ export function LoginPage({ onNavigate }: LoginPageProps) {
     try {
       if (mode === 'setup') {
         await createAccount(trimmedEmail, password, 'user');
+        markNewAccountWelcomePending();
         showToast('Account created. Verification link sent to your email.', 'success');
         onNavigate('/user/dashboard', { replace: true });
       } else {

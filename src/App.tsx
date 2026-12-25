@@ -23,10 +23,15 @@ import { AdminAnalyticsPage } from './pages/admin/AdminAnalyticsPage';
 import { AdminSettingsPage } from './pages/admin/AdminSettingsPage';
 import { BottomSheet } from './components/BottomSheet';
 import { ActivityForm } from './components/ActivityForm';
-import { WelcomeIntro } from './components/WelcomeIntro';
+import {
+  WelcomeIntro,
+  consumeNewAccountWelcomePending,
+  hasLoggedInBefore,
+  markHasLoggedInBefore,
+} from './components/WelcomeIntro';
 
 function AppRoutes() {
-  const { authReady, user, role, emailVerified } = useAuth();
+  const { authReady, user, profile, role, emailVerified } = useAuth();
   const {
     allCategories,
     activities,
@@ -38,7 +43,20 @@ function AppRoutes() {
   const { route, navigate } = useRouter();
   const { showToast } = useToast();
   const [introDone, setIntroDone] = useState(false);
+  const [introMode] = useState<'single' | 'onboarding'>(() =>
+    hasLoggedInBefore() ? 'single' : 'onboarding',
+  );
+  const [postSignupOnboarding, setPostSignupOnboarding] = useState(false);
   const handleIntroComplete = useCallback(() => setIntroDone(true), []);
+
+  useEffect(() => {
+    if ((role === 'user' && emailVerified) || role === 'admin') {
+      markHasLoggedInBefore();
+    }
+    if (role === 'user' && emailVerified && consumeNewAccountWelcomePending()) {
+      setPostSignupOnboarding(true);
+    }
+  }, [role, emailVerified]);
 
   const isAdminLoginRoute = route === '/admin' || route === '/admin/login';
 
@@ -88,7 +106,7 @@ function AppRoutes() {
   if (!role && !isAdminLoginRoute && !introDone) {
     return (
       <AnimatePresence mode="wait">
-        <WelcomeIntro onComplete={handleIntroComplete} />
+        <WelcomeIntro mode={introMode} onComplete={handleIntroComplete} />
       </AnimatePresence>
     );
   }
@@ -96,6 +114,19 @@ function AppRoutes() {
   // Mandatory email verification gate for all newly registered multi-user accounts
   if (role === 'user' && !emailVerified) {
     return <VerifyEmailPage onNavigate={navigate} />;
+  }
+
+  // Show the 3-page animated welcome once right after a brand-new user verifies their account
+  if (role === 'user' && emailVerified && postSignupOnboarding) {
+    return (
+      <AnimatePresence mode="wait">
+        <WelcomeIntro
+          mode="onboarding"
+          userName={profile?.displayName?.trim() || undefined}
+          onComplete={() => setPostSignupOnboarding(false)}
+        />
+      </AnimatePresence>
+    );
   }
 
   const renderScreen = () => {
